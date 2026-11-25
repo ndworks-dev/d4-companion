@@ -1,0 +1,581 @@
+//! Imports builds from Maxroll's Diablo 4 planner.
+//!
+//! The planner API (`planners.maxroll.gg/profiles/d4/{id}`) returns a JSON
+//! document whose `data` field is itself a JSON string holding the profiles
+//! and items. Ids inside it are resolved with [`d4c_data::GameData`].
+
+use std::collections::HashMap;
+
+use anyhow::{Context, Result, bail};
+use d4c_core::*;
+use d4c_data::GameData;
+use serde::Deserialize;
+
+const PROFILE_API: &str = "https://planners.maxroll.gg/profiles/d4";
+
+/// A planner reference parsed from user input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannerRef {
+    pub id: String,
+    /// 1-based profile index from the URL fragment (`#4`), if any.
+    pub profile: Option<usize>,
+}
+
+/// Accepts a planner URL (`maxroll.gg/d4/planner/uyz7y00t#4`), a bare planner id,
+/// or a build guide URL (`maxroll.gg/d4/build-guides/...`), whose page is
+/// fetched to find the planner it embeds.
+pub fn resolve_input(input: &str, client: &reqwest::blocking::Client) -> Result<PlannerRef> {
+    let input = input.trim();
+    if let Some(r) = parse_planner_url(input) {
+        return Ok(r);
+    }
+    if input.contains("maxroll.gg/d4/build-guides/") {
+        let html = client
+            .get(input)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.text())
+            .with_context(|| format!("fetching build guide {input}"))?;
+        return parse_planner_url(&html)
+            .with_context(|| format!("no planner link found in {input}"));
+    }
+    if !input.is_empty() && input.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Ok(PlannerRef {
+            id: input.to_string(),
+            profile: None,
+        });
+    }
+    bail!("not a Maxroll planner or build guide link: {input}")
+}
+
+/// Finds the first `d4/planner/<id>[#n]` occurrence in `text`.
+pub fn parse_planner_url(text: &str) -> Option<PlannerRef> {
+    const MARKER: &str = "d4/planner/";
+    let mut rest = text;
+    while let Some(pos) = rest.find(MARKER) {
+        rest = &rest[pos + MARKER.len()..];
+        let id: String = rest
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        // Skip non-planner pages such as `d4/planner/builds` (planner ids contain digits).
+        if !id.chars().any(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let after = &rest[id.len()..];
+        let profile = after
+            .strip_prefix('#')
+            .map(|s| {
+                s.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+            })
+            .and_then(|n| n.parse().ok());
+        return Some(PlannerRef { id, profile });
+    }
+    None
+}
+
+#[derive(Deserialize)]
+struct ApiResponse {
+    name: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlannerData {
+    profiles: Vec<RawProfile>,
+    #[serde(default)]
+    items: HashMap<String, RawItem>,
+    #[serde(default)]
+    active_profile: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawProfile {
+    name: String,
+    #[serde(default)]
+    level: Option<u32>,
+    #[serde(default)]
+    items: HashMap<String, u64>,
+    #[serde(default)]
+    skill_tree: Option<RawSteps<HashMap<String, u32>>>,
+    #[serde(default)]
+    skill_bar: Vec<Option<String>>,
+    #[serde(default)]
+    enchants: Vec<Option<String>>,
+    #[serde(default)]
+    paragon: Option<RawSteps<Vec<RawBoard>>>,
+    #[serde(default)]
+    mercenary: Option<RawMercenary>,
+}
+
+#[derive(Deserialize)]
+struct RawSteps<T> {
+    #[serde(default = "Vec::new")]
+    steps: Vec<RawStep<T>>,
+}
+
+#[derive(Deserialize)]
+struct RawStep<T> {
+    #[serde(default)]
+    name: String,
+    data: T,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBoard {
+    id: String,
+    #[serde(default)]
+    nodes: HashMap<String, u32>,
+    #[serde(default)]
+    rotation: u32,
+    #[serde(default)]
+    glyph: Option<String>,
+    #[serde(default)]
+    glyph_level: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMercenary {
+    id: String,
+    #[serde(default)]
+    tree: HashMap<String, u32>,
+    #[serde(default)]
+    support: Option<String>,
+    #[serde(default)]
+    support_skills: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawItem {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    mythic: bool,
+    #[serde(default)]
+    explicits: Vec<RawAffix>,
+    #[serde(default)]
+    tempered: Vec<RawAffix>,
+    #[serde(default)]
+    aspects: Vec<RawAffix>,
+    #[serde(default)]
+    sockets: Vec<Option<String>>,
+}
+
+#[derive(Deserialize)]
+struct RawAffix {
+    nid: u64,
+    #[serde(default)]
+    values: Vec<f64>,
+    #[serde(default)]
+    greater: bool,
+}
+
+/// Downloads a planner and resolves every profile in it.
+pub fn import(
+    planner: &PlannerRef,
+    data: &GameData,
+    client: &reqwest::blocking::Client,
+) -> Result<(Build, usize)> {
+    let url = format!("{PROFILE_API}/{}", planner.id);
+    let resp: ApiResponse = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
+        .with_context(|| format!("fetching planner {}", planner.id))?;
+    let planner_data: PlannerData =
+        serde_json::from_str(&resp.data).context("parsing planner data")?;
+
+    let default_profile = planner
+        .profile
+        .map(|n| n.saturating_sub(1))
+        .or(planner_data.active_profile)
+        .unwrap_or(0)
+        .min(planner_data.profiles.len().saturating_sub(1));
+
+    let build = resolve(resp.name, &planner.id, planner_data, data);
+    Ok((build, default_profile))
+}
+
+fn resolve(name: String, id: &str, raw: PlannerData, data: &GameData) -> Build {
+    let class_tree = detect_class_tree(&raw.profiles, data);
+    let profiles = raw
+        .profiles
+        .iter()
+        .map(|p| resolve_profile(p, &raw.items, class_tree.as_deref(), data))
+        .collect();
+    Build {
+        source: BuildSource {
+            provider: "maxroll".into(),
+            id: id.into(),
+            url: format!("https://maxroll.gg/d4/planner/{id}"),
+        },
+        name,
+        class: class_tree.unwrap_or_else(|| "Unknown".into()),
+        profiles,
+    }
+}
+
+/// Picks the class skill tree that contains the most nodes used by the build.
+fn detect_class_tree(profiles: &[RawProfile], data: &GameData) -> Option<String> {
+    let used: Vec<u32> = profiles
+        .iter()
+        .filter_map(|p| p.skill_tree.as_ref())
+        .flat_map(|t| &t.steps)
+        .flat_map(|s| s.data.keys())
+        .filter_map(|k| k.parse().ok())
+        .collect();
+    let skill_bar_prefix: Vec<&str> = profiles
+        .iter()
+        .flat_map(|p| p.skill_bar.iter().flatten())
+        .map(String::as_str)
+        .collect();
+
+    CLASS_TREES
+        .iter()
+        .filter_map(|&tree| {
+            let nodes = data.skill_tree(tree)?;
+            let node_hits = used.iter().filter(|id| nodes.contains_key(id)).count();
+            let bar_hits = skill_bar_prefix
+                .iter()
+                .filter(|s| s.contains(&format!("{tree}_")))
+                .count();
+            Some((tree, bar_hits * 1000 + node_hits))
+        })
+        .max_by_key(|&(_, score)| score)
+        .filter(|&(_, score)| score > 0)
+        .map(|(tree, _)| tree.to_string())
+}
+
+const CLASS_TREES: &[&str] = &[
+    "Barbarian",
+    "Druid",
+    "Necromancer",
+    "Paladin",
+    "Rogue",
+    "Sorcerer",
+    "Spiritborn",
+    "Warlock",
+];
+
+fn resolve_profile(
+    p: &RawProfile,
+    items: &HashMap<String, RawItem>,
+    class_tree: Option<&str>,
+    data: &GameData,
+) -> Profile {
+    let mut build_items: Vec<BuildItem> = p
+        .items
+        .iter()
+        .filter_map(|(slot, item_key)| {
+            let raw = items.get(&item_key.to_string())?;
+            Some(resolve_item(slot_from_key(slot), raw, data))
+        })
+        .collect();
+    build_items.sort_by_key(|i| i.slot);
+
+    let skill_steps = p
+        .skill_tree
+        .iter()
+        .flat_map(|t| &t.steps)
+        .map(|step| SkillStep {
+            name: step.name.clone(),
+            nodes: resolve_tree_nodes(&step.data, class_tree, data),
+        })
+        .collect();
+
+    let paragon_steps = p
+        .paragon
+        .iter()
+        .flat_map(|t| &t.steps)
+        .map(|step| ParagonStep {
+            name: step.name.clone(),
+            boards: step.data.iter().map(|b| resolve_board(b, data)).collect(),
+        })
+        .collect();
+
+    Profile {
+        name: p.name.clone(),
+        level: p.level.unwrap_or_default(),
+        items: build_items,
+        skill_bar: p.skill_bar.iter().flatten().cloned().collect(),
+        enchantments: p.enchants.iter().flatten().cloned().collect(),
+        skill_steps,
+        paragon_steps,
+        mercenary: p.mercenary.as_ref().map(|m| resolve_mercenary(m, data)),
+    }
+}
+
+fn slot_from_key(key: &str) -> Slot {
+    match key.parse::<u32>().unwrap_or(u32::MAX) {
+        4 => Slot::Helm,
+        5 => Slot::Chest,
+        6 => Slot::OffHand,
+        7 | 11 => Slot::MainHand,
+        12 => Slot::OffHand,
+        8 | 9 => Slot::TwoHand,
+        10 => Slot::Ranged,
+        13 => Slot::Gloves,
+        14 => Slot::Pants,
+        15 => Slot::Boots,
+        16 => Slot::Ring1,
+        17 => Slot::Ring2,
+        18 => Slot::Amulet,
+        20 => Slot::Seal,
+        21..=26 => Slot::Charm,
+        n => Slot::Unknown(n),
+    }
+}
+
+fn resolve_item(slot: Slot, raw: &RawItem, data: &GameData) -> BuildItem {
+    let rarity = if raw.mythic || raw.id.contains("MythicUnique") {
+        Rarity::Mythic
+    } else if raw.id.contains("_Set_") {
+        Rarity::Set
+    } else if raw.id.contains("_Unique_") {
+        Rarity::Unique
+    } else if raw.id.contains("_Legendary_") {
+        Rarity::Legendary
+    } else {
+        Rarity::Other
+    };
+    let unique = data.unique_item(&raw.id);
+    let name = unique.map(|u| u.name.clone()).or_else(|| raw.name.clone());
+
+    let mut aspects: Vec<Aspect> = Vec::new();
+    let mut affixes = Vec::new();
+    for a in &raw.explicits {
+        if data.affix(a.nid).is_none() {
+            // Unique powers are listed among the explicits.
+            if let Some(power) = data.unique_power(a.nid) {
+                aspects.push(Aspect {
+                    id: a.nid,
+                    name: Some(power.name.clone()),
+                    description: Some(power.description.clone()),
+                });
+                continue;
+            }
+        }
+        affixes.push(resolve_affix(a, data));
+    }
+    aspects.extend(raw.aspects.iter().map(|a| {
+        let info = data.aspect(a.nid);
+        Aspect {
+            id: a.nid,
+            name: info.map(|i| i.name.clone()),
+            description: info.map(|i| i.description.clone()),
+        }
+    }));
+
+    BuildItem {
+        slot,
+        game_id: raw.id.clone(),
+        name,
+        rarity,
+        affixes,
+        tempered: raw
+            .tempered
+            .iter()
+            .map(|a| resolve_affix(a, data))
+            .collect(),
+        aspects,
+        sockets: raw
+            .sockets
+            .iter()
+            .flatten()
+            .map(|s| {
+                data.rune(s)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| humanize_id(s))
+            })
+            .collect(),
+    }
+}
+
+fn resolve_affix(a: &RawAffix, data: &GameData) -> Affix {
+    let info = data.affix(a.nid);
+    Affix {
+        id: a.nid,
+        description: info.map(|i| i.description.clone()),
+        text: info.map(|i| fill_placeholders(&i.description, &a.values, i.percent)),
+        values: a.values.clone(),
+        greater: a.greater,
+    }
+}
+
+/// Replaces each `#` in `template` with the next value.
+fn fill_placeholders(template: &str, values: &[f64], percent: bool) -> String {
+    let mut values = values.iter();
+    let mut out = String::with_capacity(template.len() + 8);
+    for c in template.chars() {
+        if c == '#'
+            && let Some(&v) = values.next() {
+                out.push_str(&format_value(if percent { v * 100.0 } else { v }));
+                continue;
+            }
+        out.push(c);
+    }
+    out
+}
+
+fn format_value(v: f64) -> String {
+    let rounded = (v * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+fn resolve_tree_nodes(
+    nodes: &HashMap<String, u32>,
+    tree: Option<&str>,
+    data: &GameData,
+) -> Vec<SkillNode> {
+    let tree_nodes = tree.and_then(|t| data.skill_tree(t));
+    let mut out: Vec<SkillNode> = nodes
+        .iter()
+        .filter_map(|(id, &rank)| {
+            let node_id: u32 = id.parse().ok()?;
+            let reward_id = tree_nodes
+                .and_then(|t| t.get(&node_id))
+                .and_then(|n| n.reward_id.clone());
+            let name = reward_id
+                .as_deref()
+                .map(humanize_id)
+                .unwrap_or_else(|| format!("Node {node_id}"));
+            Some(SkillNode {
+                node_id,
+                reward_id,
+                name,
+                rank,
+            })
+        })
+        .collect();
+    out.sort_by_key(|n| n.node_id);
+    out
+}
+
+fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
+    let mut nodes: Vec<u32> = b.nodes.keys().filter_map(|k| k.parse().ok()).collect();
+    nodes.sort_unstable();
+    let layout = data.paragon_layout(&b.id);
+    let notable_nodes = layout
+        .map(|l| {
+            nodes
+                .iter()
+                .filter_map(|&i| l.nodes.get(i as usize).cloned().flatten())
+                .filter(|n| {
+                    ["Rare", "Legendary", "Socket"]
+                        .iter()
+                        .any(|k| n.contains(k))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ParagonBoard {
+        board_id: b.id.clone(),
+        name: data
+            .paragon_board_name(&b.id)
+            .map(str::to_string)
+            .unwrap_or_else(|| humanize_id(&b.id)),
+        rotation: (b.rotation % 4) * 90,
+        glyph: b.glyph.as_ref().map(|g| Glyph {
+            id: g.clone(),
+            name: data
+                .glyph_name(g)
+                .map(str::to_string)
+                .unwrap_or_else(|| humanize_id(g)),
+            level: b.glyph_level.unwrap_or_default(),
+        }),
+        nodes,
+        width: layout.map(|l| l.width),
+        notable_nodes,
+    }
+}
+
+/// Display names of the Vessel of Hatred mercenaries.
+fn mercenary_name(id: &str) -> String {
+    match id {
+        "MercenaryClass_ShieldBearer" => "Raheir".into(),
+        "MercenaryClass_BerserkerCrone" => "Varyndi".into(),
+        "MercenaryClass_CursedChild" => "Aldkin".into(),
+        "MercenaryClass_BountyHunter" => "Subo".into(),
+        other => humanize_id(other.trim_start_matches("MercenaryClass_")),
+    }
+}
+
+fn resolve_mercenary(m: &RawMercenary, data: &GameData) -> MercenarySetup {
+    let tree = data.mercenary(&m.id).and_then(|i| i.tree.clone());
+    let chosen: HashMap<String, u32> = m
+        .tree
+        .iter()
+        .filter(|&(_, &rank)| rank > 0)
+        .map(|(k, &v)| (k.clone(), v))
+        .collect();
+    // `supportSkills` is `[skill, trigger]`.
+    MercenarySetup {
+        main: Mercenary {
+            id: m.id.clone(),
+            name: mercenary_name(&m.id),
+        },
+        main_skills: resolve_tree_nodes(&chosen, tree.as_deref(), data),
+        reinforcement: m.support.as_ref().map(|id| Mercenary {
+            id: id.clone(),
+            name: mercenary_name(id),
+        }),
+        reinforcement_skill: m.support_skills.first().map(|s| humanize_skill(s)),
+        reinforcement_trigger: m.support_skills.get(1).map(|s| humanize_id(s)),
+    }
+}
+
+/// `Mercenary_CursedChild_Wither` -> `Wither`.
+fn humanize_skill(id: &str) -> String {
+    humanize_id(id.rsplit('_').next().unwrap_or(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_planner_urls() {
+        assert_eq!(
+            parse_planner_url("https://maxroll.gg/d4/planner/uyz7y00t#4"),
+            Some(PlannerRef {
+                id: "uyz7y00t".into(),
+                profile: Some(4)
+            })
+        );
+        assert_eq!(
+            parse_planner_url(
+                "see maxroll.gg/d4/planner/builds and maxroll.gg/d4/planner/ab12cd34"
+            ),
+            Some(PlannerRef {
+                id: "ab12cd34".into(),
+                profile: None
+            })
+        );
+    }
+
+    #[test]
+    fn fills_placeholders() {
+        assert_eq!(
+            fill_placeholders("x#% Cold Damage Multiplier", &[0.13], true),
+            "x13% Cold Damage Multiplier"
+        );
+        assert_eq!(
+            fill_placeholders("+# Maximum Life", &[2175.0], false),
+            "+2175 Maximum Life"
+        );
+        assert_eq!(fill_placeholders("+# Armor", &[], false), "+# Armor");
+    }
+}

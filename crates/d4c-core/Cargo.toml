@@ -1,0 +1,7 @@
+[package]
+name = "d4c-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true

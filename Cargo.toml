@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "gzip", "http2", "native-tls"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "7"
+d4c-core = { path = "crates/d4c-core" }
+d4c-data = { path = "crates/d4c-data" }
+d4c-maxroll = { path = "crates/d4c-maxroll" }

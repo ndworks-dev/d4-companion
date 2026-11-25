@@ -1,0 +1,12 @@
+[package]
+name = "d4c-maxroll"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+d4c-core.workspace = true
+d4c-data.workspace = true

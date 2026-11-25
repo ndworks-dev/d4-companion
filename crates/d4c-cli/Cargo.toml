@@ -1,0 +1,16 @@
+[package]
+name = "d4c-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+d4c-core.workspace = true
+d4c-data.workspace = true
+d4c-maxroll.workspace = true
+
+[[bin]]
+name = "d4c"
+path = "src/main.rs"
