@@ -10,6 +10,7 @@ serde_json.workspace = true
 d4c-core.workspace = true
 d4c-data.workspace = true
 d4c-maxroll.workspace = true
+d4c-d4builds.workspace = true
 d4c-vision.workspace = true
 image.workspace = true
 

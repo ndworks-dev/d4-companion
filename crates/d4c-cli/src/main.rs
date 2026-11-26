@@ -60,8 +60,7 @@ fn main() -> Result<()> {
         } => {
             let client = d4c_data::http_client()?;
             let data = GameData::load(&d4c_data::default_cache_dir(), cli.refresh_data)?;
-            let planner = d4c_maxroll::resolve_input(&input, &client)?;
-            let (build, default_profile) = d4c_maxroll::import(&planner, &data, &client)?;
+            let (build, default_profile) = d4c_d4builds::import_link(&input, &data, &client)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&build)?);
                 return Ok(());
@@ -81,8 +80,7 @@ fn main() -> Result<()> {
         } => {
             let client = d4c_data::http_client()?;
             let data = GameData::load(&d4c_data::default_cache_dir(), cli.refresh_data)?;
-            let planner = d4c_maxroll::resolve_input(&build, &client)?;
-            let (build, default_profile) = d4c_maxroll::import(&planner, &data, &client)?;
+            let (build, default_profile) = d4c_d4builds::import_link(&build, &data, &client)?;
             let index = match profile {
                 Some(p) => pick_profile(&build, &p)?,
                 None => default_profile,
@@ -301,7 +299,10 @@ fn print_paragon(p: &Profile, all_steps: bool) {
             let glyph = b
                 .glyph
                 .as_ref()
-                .map(|g| format!("glyph {} (lvl {})", g.name, g.level))
+                .map(|g| match g.level {
+                    0 => format!("glyph {}", g.name),
+                    l => format!("glyph {} (lvl {l})", g.name),
+                })
                 .unwrap_or_else(|| "no glyph".into());
             println!(
                 "   {:<22} rot {:>3}°  {:>3} nodes  {}",

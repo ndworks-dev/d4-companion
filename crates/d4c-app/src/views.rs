@@ -351,8 +351,11 @@ pub fn paragon(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mu
                     ui.selectable_value(&mut state.paragon_board, i, RichText::new(title).strong());
                     if let Some(g) = &b.glyph {
                         ui.label(
-                            RichText::new(format!("   glifo {} (nível {})", g.name, g.level))
-                                .color(GREATER),
+                            RichText::new(match g.level {
+                                0 => format!("   glifo {}", g.name),
+                                l => format!("   glifo {} (nível {l})", g.name),
+                            })
+                            .color(GREATER),
                         );
                     }
                     let notable: Vec<&str> = b

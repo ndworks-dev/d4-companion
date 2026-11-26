@@ -636,7 +636,10 @@ mod tests {
         assert_eq!(item.name, "GHOUL KING'S BLADE");
         assert_eq!(item.affixes.len(), 2);
         assert!(item.affixes[0].greater);
-        assert_eq!(item.affixes[0].text, "x50% Critical Strike Damage Multiplier");
+        assert_eq!(
+            item.affixes[0].text,
+            "x50% Critical Strike Damage Multiplier"
+        );
         assert!(!item.affixes[1].greater);
         assert!(!item.powers[0].starts_with(g.trim_end()));
     }

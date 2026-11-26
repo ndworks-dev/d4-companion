@@ -180,6 +180,45 @@ impl GameData {
         self.glyph_names.get(id).map(String::as_str)
     }
 
+    /// Paragon board ids with this display name (names repeat only for "Start").
+    pub fn paragon_boards_named(&self, name: &str) -> Vec<&str> {
+        let mut ids: Vec<&str> = self
+            .paragon_board_names
+            .iter()
+            .filter(|(_, n)| n.eq_ignore_ascii_case(name))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn glyph_by_name(&self, name: &str) -> Option<&str> {
+        self.glyph_names
+            .iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(name))
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// Aspect by its display name (`Blasting`, `of Merciless Cold`).
+    pub fn aspect_by_name(&self, name: &str) -> Option<(u64, &AspectInfo)> {
+        self.aspects_by_sno
+            .iter()
+            .filter(|(_, a)| a.name.eq_ignore_ascii_case(name))
+            .min_by_key(|(sno, _)| **sno)
+            .map(|(sno, a)| (*sno, a))
+    }
+
+    /// Unique item id and info by display name (`Tibault's Will`).
+    pub fn unique_by_name(&self, name: &str) -> Option<(&str, &UniqueInfo)> {
+        let mut found: Vec<_> = self
+            .uniques_by_item
+            .iter()
+            .filter(|(_, u)| u.name.eq_ignore_ascii_case(name))
+            .collect();
+        found.sort_by_key(|(id, _)| id.as_str());
+        found.first().map(|(id, u)| (id.as_str(), *u))
+    }
+
     pub fn skill_tree(&self, tree: &str) -> Option<&HashMap<u32, SkillTreeNode>> {
         self.skill_trees.get(tree)
     }

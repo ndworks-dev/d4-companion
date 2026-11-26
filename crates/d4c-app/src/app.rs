@@ -85,8 +85,7 @@ impl CompanionApp {
                     None => Arc::new(GameData::load(&d4c_data::default_cache_dir(), false)?),
                 };
                 let client = d4c_data::http_client()?;
-                let planner = d4c_maxroll::resolve_input(&input, &client)?;
-                let (build, default_profile) = d4c_maxroll::import(&planner, &data, &client)?;
+                let (build, default_profile) = d4c_d4builds::import_link(&input, &data, &client)?;
                 Ok(Imported {
                     data,
                     build,
@@ -123,7 +122,7 @@ impl CompanionApp {
         ui.horizontal(|ui| {
             ui.label("Build:");
             let field = egui::TextEdit::singleline(&mut self.input)
-                .hint_text("link do planner ou do guia do Maxroll")
+                .hint_text("link do Maxroll (planner ou guia) ou do d4builds")
                 .desired_width(520.0);
             let response = ui.add(field);
             let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -139,7 +138,11 @@ impl CompanionApp {
             }
             if busy {
                 ui.spinner();
-                ui.label("carregando…");
+                ui.label(if d4c_d4builds::is_d4builds_url(&self.input) {
+                    "abrindo o d4builds (leva cerca de 1 minuto)…"
+                } else {
+                    "carregando…"
+                });
             }
 
             if let Some(build) = &self.build {
@@ -164,7 +167,12 @@ impl CompanionApp {
             ui.horizontal(|ui| {
                 ui.heading(&build.name);
                 ui.label(format!("({})", build.class));
-                ui.hyperlink_to("abrir no Maxroll", &build.source.url);
+                let site = if build.source.provider == "d4builds" {
+                    "d4builds"
+                } else {
+                    "Maxroll"
+                };
+                ui.hyperlink_to(format!("abrir no {site}"), &build.source.url);
             });
         }
         ui.horizontal(|ui| {
@@ -318,7 +326,9 @@ impl eframe::App for CompanionApp {
             }
             let (Some(build), Some(data)) = (&self.build, &self.data) else {
                 ui.centered_and_justified(|ui| {
-                    ui.label("Cole o link de uma build do Maxroll e clique em Importar.");
+                    ui.label(
+                        "Cole o link de uma build do Maxroll ou do d4builds e clique em Importar.",
+                    );
                 });
                 return;
             };

@@ -18,6 +18,7 @@ eframe = { version = "0.37", features = ["persistence"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 xcap = "0.9"
 global-hotkey = "0.10"
+headless_chrome = { version = "1", default-features = false }
 windows = { version = "0.62", features = [
     "Foundation",
     "Foundation_Collections",
@@ -31,4 +32,5 @@ windows = { version = "0.62", features = [
 d4c-core = { path = "crates/d4c-core" }
 d4c-data = { path = "crates/d4c-data" }
 d4c-maxroll = { path = "crates/d4c-maxroll" }
+d4c-d4builds = { path = "crates/d4c-d4builds" }
 d4c-vision = { path = "crates/d4c-vision" }

@@ -259,7 +259,7 @@ fn detect_class_tree(profiles: &[RawProfile], data: &GameData) -> Option<String>
         .map(|(tree, _)| tree.to_string())
 }
 
-const CLASS_TREES: &[&str] = &[
+pub const CLASS_TREES: &[&str] = &[
     "Barbarian",
     "Druid",
     "Necromancer",
@@ -450,7 +450,7 @@ fn format_value(v: f64) -> String {
     }
 }
 
-fn resolve_tree_nodes(
+pub fn resolve_tree_nodes(
     nodes: &HashMap<String, u32>,
     tree: Option<&str>,
     data: &GameData,
@@ -492,7 +492,7 @@ fn resolve_tree_nodes(
 }
 
 /// A power (skill, enchantment, mercenary skill) with its English name.
-fn named_power(power: &str, data: &GameData) -> Named {
+pub fn named_power(power: &str, data: &GameData) -> Named {
     Named {
         id: power.to_string(),
         name: data
@@ -562,16 +562,67 @@ fn text_files_for(raw: &PlannerData, class_tree: Option<&str>, data: &GameData) 
     files
 }
 
-fn is_notable(paragon_node: &str) -> bool {
+/// Text files with the names of every node of a skill (or mercenary) tree.
+pub fn tree_text_files(tree: &str, data: &GameData) -> Vec<TextFile> {
+    let mut files = Vec::new();
+    for node in data.skill_tree(tree).into_iter().flat_map(|t| t.values()) {
+        let Some(r) = node.reward_id.as_deref().and_then(|r| data.skill_reward(r)) else {
+            continue;
+        };
+        files.push(TextFile::StringList(format!("Power_{}", r.power)));
+        if r.mod_hash.is_some() {
+            files.push(TextFile::Power(r.power.clone()));
+        }
+    }
+    files.sort_by_key(|f| format!("{f:?}"));
+    files.dedup();
+    files
+}
+
+/// Text files with the names of a board's notable nodes among `nodes`.
+pub fn board_text_files(board_id: &str, nodes: &[u32], data: &GameData) -> Vec<TextFile> {
+    let Some(layout) = data.paragon_layout(board_id) else {
+        return Vec::new();
+    };
+    nodes
+        .iter()
+        .filter_map(|&i| layout.nodes.get(i as usize).cloned().flatten())
+        .filter(|n| is_notable(n))
+        .map(|n| TextFile::StringList(format!("ParagonNode_{n}")))
+        .collect()
+}
+
+pub fn is_notable(paragon_node: &str) -> bool {
     ["Rare", "Legendary", "Socket"]
         .iter()
         .any(|k| paragon_node.contains(k))
 }
 
 fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
-    let mut nodes: Vec<u32> = b.nodes.keys().filter_map(|k| k.parse().ok()).collect();
+    let nodes: Vec<u32> = b.nodes.keys().filter_map(|k| k.parse().ok()).collect();
+    paragon_board(
+        &b.id,
+        (b.rotation % 4) * 90,
+        b.glyph.as_deref(),
+        b.glyph_level.unwrap_or_default(),
+        nodes,
+        data,
+    )
+}
+
+/// Board with resolved names. `nodes` are layout indices (`y * width + x`),
+/// `rotation` is in degrees (clockwise).
+pub fn paragon_board(
+    board_id: &str,
+    rotation: u32,
+    glyph: Option<&str>,
+    glyph_level: u32,
+    mut nodes: Vec<u32>,
+    data: &GameData,
+) -> ParagonBoard {
     nodes.sort_unstable();
-    let layout = data.paragon_layout(&b.id);
+    nodes.dedup();
+    let layout = data.paragon_layout(board_id);
     let notable_nodes = layout
         .map(|l| {
             nodes
@@ -589,19 +640,19 @@ fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
         })
         .unwrap_or_default();
     ParagonBoard {
-        board_id: b.id.clone(),
+        board_id: board_id.to_string(),
         name: data
-            .paragon_board_name(&b.id)
+            .paragon_board_name(board_id)
             .map(str::to_string)
-            .unwrap_or_else(|| humanize_id(&b.id)),
-        rotation: (b.rotation % 4) * 90,
-        glyph: b.glyph.as_ref().map(|g| Glyph {
-            id: g.clone(),
+            .unwrap_or_else(|| humanize_id(board_id)),
+        rotation,
+        glyph: glyph.map(|g| Glyph {
+            id: g.to_string(),
             name: data
                 .glyph_name(g)
                 .map(str::to_string)
                 .unwrap_or_else(|| humanize_id(g)),
-            level: b.glyph_level.unwrap_or_default(),
+            level: glyph_level,
         }),
         nodes,
         width: layout.map(|l| l.width),
@@ -610,7 +661,7 @@ fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
 }
 
 /// Display names of the Vessel of Hatred mercenaries.
-fn mercenary_name(id: &str) -> String {
+pub fn mercenary_name(id: &str) -> String {
     match id {
         "MercenaryClass_ShieldBearer" => "Raheir".into(),
         "MercenaryClass_BerserkerCrone" => "Varyndi".into(),
