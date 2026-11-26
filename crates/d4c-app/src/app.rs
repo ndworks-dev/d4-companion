@@ -5,7 +5,7 @@ use d4c_core::Build;
 use d4c_data::GameData;
 use eframe::egui;
 
-use crate::views;
+use crate::{scanner, views};
 
 const KEY_LAST_INPUT: &str = "last_input";
 const KEY_LAST_PROFILE: &str = "last_profile";
@@ -16,6 +16,7 @@ pub enum Tab {
     Skills,
     Paragon,
     Mercenaries,
+    Scan,
 }
 
 struct Imported {
@@ -35,6 +36,7 @@ pub struct CompanionApp {
     /// Profile name to restore after the first import of a session.
     restore_profile: Option<String>,
     pub views: views::ViewState,
+    scanner: scanner::Scanner,
 }
 
 impl CompanionApp {
@@ -54,6 +56,7 @@ impl CompanionApp {
             error: None,
             restore_profile,
             views: views::ViewState::default(),
+            scanner: scanner::Scanner::new(&cc.egui_ctx),
         };
         if !app.input.trim().is_empty() {
             app.start_import(&cc.egui_ctx);
@@ -160,13 +163,61 @@ impl CompanionApp {
             ui.selectable_value(&mut self.tab, Tab::Skills, "Skills");
             ui.selectable_value(&mut self.tab, Tab::Paragon, "Paragon");
             ui.selectable_value(&mut self.tab, Tab::Mercenaries, "Mercenários");
+            ui.selectable_value(&mut self.tab, Tab::Scan, "Leitura de itens");
+        });
+    }
+
+    fn scan_tab(&mut self, ui: &mut egui::Ui) {
+        ui.label(format!(
+            "No jogo, passe o mouse sobre um item e aperte {}. O resultado aparece ao lado do \
+             tooltip por alguns segundos e fica guardado aqui.",
+            scanner::HOTKEY_LABEL
+        ));
+        ui.label(
+            egui::RichText::new(
+                "Use o modo de tela cheia sem bordas (borderless) e ative \"Advanced Tooltip \
+                 Information\" nas opções do jogo para ver as faixas de valores.",
+            )
+            .small()
+            .color(egui::Color32::GRAY),
+        );
+        if self.scanner.is_running() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("lendo o item…");
+            });
+        }
+        if let Some(err) = &self.scanner.error {
+            ui.colored_label(egui::Color32::from_rgb(230, 90, 80), err);
+        }
+        if let Some((r, _)) = &self.scanner.last {
+            ui.label(
+                egui::RichText::new(format!("última leitura em {:.1}s", r.elapsed.as_secs_f32()))
+                    .small()
+                    .color(egui::Color32::GRAY),
+            );
+        }
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (i, e) in self.scanner.history.iter().enumerate() {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(520.0));
+                    ui.push_id(i, |ui| scanner::evaluation_ui(ui, e));
+                });
+                ui.add_space(6.0);
+            }
         });
     }
 }
 
 impl eframe::App for CompanionApp {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_import();
+        let profile = self
+            .build
+            .as_ref()
+            .and_then(|b| b.profiles.get(self.profile));
+        self.scanner.poll(ctx, profile);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -176,7 +227,13 @@ impl eframe::App for CompanionApp {
             ui.add_space(2.0);
         });
 
+        self.scanner.overlay(ui.ctx());
+
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.tab == Tab::Scan {
+                self.scan_tab(ui);
+                return;
+            }
             let (Some(build), Some(data)) = (&self.build, &self.data) else {
                 ui.centered_and_justified(|ui| {
                     ui.label("Cole o link de uma build do Maxroll e clique em Importar.");
@@ -191,6 +248,7 @@ impl eframe::App for CompanionApp {
                 Tab::Skills => views::skills(ui, profile, &build.class, data, &mut self.views),
                 Tab::Paragon => views::paragon(ui, profile, data, &mut self.views),
                 Tab::Mercenaries => views::mercenaries(ui, profile),
+                Tab::Scan => {}
             }
         });
     }
@@ -217,6 +275,7 @@ fn initial_tab() -> Tab {
         Ok("skills") => Tab::Skills,
         Ok("paragon") => Tab::Paragon,
         Ok("mercenaries") => Tab::Mercenaries,
+        Ok("scan") => Tab::Scan,
         _ => Tab::Items,
     }
 }

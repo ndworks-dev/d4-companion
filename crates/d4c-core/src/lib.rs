@@ -1,5 +1,7 @@
 //! Domain model for a resolved build, independent of where it was imported from.
 
+pub mod scan;
+
 use serde::{Deserialize, Serialize};
 
 /// A build guide with one or more profiles (e.g. Leveling, Endgame).

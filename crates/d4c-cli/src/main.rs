@@ -1,5 +1,6 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use d4c_core::scan::{self, ScannedItem};
 use d4c_core::{Affix, Build, Named, Profile, SkillNodeKind, humanize_id};
 use d4c_data::GameData;
 
@@ -29,6 +30,23 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Read the item tooltip in a screenshot and compare it with a build.
+    Scan {
+        /// Screenshot (PNG) with an item tooltip.
+        image: std::path::PathBuf,
+        /// Build to compare with (planner link, guide link or planner id).
+        #[arg(short, long)]
+        build: String,
+        /// Profile name or 1-based index. Defaults to the link's profile.
+        #[arg(short, long)]
+        profile: Option<String>,
+        /// Mouse position "x,y" when the screenshot was taken (picks the closest tooltip).
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Also print every OCR line.
+        #[arg(long)]
+        debug: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -54,6 +72,84 @@ fn main() -> Result<()> {
             };
             print_build(&build, index, all_steps);
         }
+        Command::Scan {
+            image,
+            build,
+            profile,
+            cursor,
+            debug,
+        } => {
+            let client = d4c_data::http_client()?;
+            let data = GameData::load(&d4c_data::default_cache_dir(), cli.refresh_data)?;
+            let planner = d4c_maxroll::resolve_input(&build, &client)?;
+            let (build, default_profile) = d4c_maxroll::import(&planner, &data, &client)?;
+            let index = match profile {
+                Some(p) => pick_profile(&build, &p)?,
+                None => default_profile,
+            };
+            let cursor = cursor.and_then(|c| {
+                let (x, y) = c.split_once(',')?;
+                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+            });
+            scan_image(&image, &build.profiles[index], cursor, debug)?;
+        }
+    }
+    Ok(())
+}
+
+fn scan_image(
+    path: &std::path::Path,
+    profile: &Profile,
+    cursor: Option<(f32, f32)>,
+    debug: bool,
+) -> Result<()> {
+    let img = image::open(path)
+        .with_context(|| format!("opening {}", path.display()))?
+        .to_rgba8();
+    let started = std::time::Instant::now();
+    let ocr = d4c_vision::Ocr::new()?;
+    let lines = ocr.recognize(&img)?;
+    println!("OCR: {} linhas em {:?}", lines.len(), started.elapsed());
+    if debug {
+        for l in &lines {
+            println!(
+                "  [{:>4.0},{:>4.0} {:>3.0}x{:>2.0}] {}",
+                l.rect.x, l.rect.y, l.rect.w, l.rect.h, l.text
+            );
+        }
+    }
+    let started = std::time::Instant::now();
+    let Some(tooltip) = d4c_vision::read_tooltip(&ocr, &img, cursor)? else {
+        bail!("nenhum tooltip de item encontrado na imagem");
+    };
+    println!("Leitura do tooltip (2 passadas) em {:?}", started.elapsed());
+    println!(
+        "\nTooltip em {:.0},{:.0} ({:.0}x{:.0}){}:",
+        tooltip.rect.x,
+        tooltip.rect.y,
+        tooltip.rect.w,
+        tooltip.rect.h,
+        if tooltip.equipped { " [EQUIPPED]" } else { "" }
+    );
+    for l in &tooltip.lines {
+        println!("  | {l}");
+    }
+
+    let item = ScannedItem::parse(&tooltip.lines);
+    let eval = scan::evaluate(item, profile);
+    println!("\n{} — {}", eval.item.name, eval.item.type_line);
+    println!("Veredito: {:?} — {}", eval.verdict, eval.summary);
+    for m in &eval.affixes {
+        let mark = match (m.priority, m.ideal) {
+            (Some(p), true) => format!("OK  #{p}"),
+            (Some(p), false) => format!("alt #{p}"),
+            (None, _) if m.tempered => "tmp   ".into(),
+            (None, _) => "--    ".into(),
+        };
+        println!("  {mark}  {}", m.scanned.text);
+    }
+    for missing in &eval.missing {
+        println!("  falta  {missing}");
     }
     Ok(())
 }

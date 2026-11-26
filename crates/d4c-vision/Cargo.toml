@@ -1,0 +1,11 @@
+[package]
+name = "d4c-vision"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true
+xcap.workspace = true
+windows.workspace = true
