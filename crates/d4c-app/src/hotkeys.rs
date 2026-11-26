@@ -15,15 +15,18 @@ pub enum Action {
     Scan,
     /// Show/hide the paragon/mercenary guide overlay.
     Guide,
+    /// Next page of the guide (paragon boards, skills, mercenaries).
+    GuideNext,
 }
 
 impl Action {
-    pub const ALL: [Action; 2] = [Action::Scan, Action::Guide];
+    pub const ALL: [Action; 3] = [Action::Scan, Action::Guide, Action::GuideNext];
 
     pub fn default_spec(self) -> &'static str {
         match self {
             Action::Scan => "F8",
             Action::Guide => "F7",
+            Action::GuideNext => "F6",
         }
     }
 
@@ -31,6 +34,7 @@ impl Action {
         match self {
             Action::Scan => "hotkey_scan",
             Action::Guide => "hotkey_guide",
+            Action::GuideNext => "hotkey_guide_next",
         }
     }
 
@@ -38,6 +42,7 @@ impl Action {
         match self {
             Action::Scan => "Ler item",
             Action::Guide => "Mostrar/ocultar guia",
+            Action::GuideNext => "Próxima página do guia",
         }
     }
 }

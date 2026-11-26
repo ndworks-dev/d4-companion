@@ -6,7 +6,7 @@ use d4c_data::GameData;
 use eframe::egui;
 
 use crate::hotkeys::{self, Action, Hotkeys};
-use crate::{scanner, views};
+use crate::{guide, scanner, views};
 
 const KEY_LAST_INPUT: &str = "last_input";
 const KEY_LAST_PROFILE: &str = "last_profile";
@@ -40,7 +40,7 @@ pub struct CompanionApp {
     scanner: scanner::Scanner,
     hotkeys: Hotkeys,
     rebinding: Option<Action>,
-    pub guide_visible: bool,
+    guide: guide::Guide,
 }
 
 impl CompanionApp {
@@ -65,7 +65,7 @@ impl CompanionApp {
                 storage.and_then(|s| eframe::get_value(s, a.storage_key()))
             }),
             rebinding: None,
-            guide_visible: false,
+            guide: guide::Guide::debug_initial(),
         };
         if !app.input.trim().is_empty() {
             app.start_import(&cc.egui_ctx);
@@ -303,7 +303,8 @@ impl eframe::App for CompanionApp {
             for action in actions {
                 match action {
                     Action::Scan => self.scanner.trigger(ctx, profile),
-                    Action::Guide => self.guide_visible = !self.guide_visible,
+                    Action::Guide => self.guide.toggle(),
+                    Action::GuideNext => self.guide.next_page(),
                 }
             }
         }
@@ -318,6 +319,19 @@ impl eframe::App for CompanionApp {
         });
 
         self.scanner.overlay(ui.ctx());
+        let profile = self
+            .build
+            .as_ref()
+            .and_then(|b| b.profiles.get(self.profile));
+        self.guide.show(
+            ui.ctx(),
+            profile,
+            self.data.as_deref(),
+            (
+                self.hotkeys.spec(Action::Guide),
+                self.hotkeys.spec(Action::GuideNext),
+            ),
+        );
 
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tab == Tab::Scan {

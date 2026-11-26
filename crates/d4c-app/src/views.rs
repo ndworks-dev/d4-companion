@@ -399,7 +399,7 @@ fn paragon_node_color(id: &str) -> Color32 {
     }
 }
 
-fn paragon_canvas(ui: &mut egui::Ui, board: &d4c_core::ParagonBoard, data: &GameData) {
+pub fn paragon_canvas(ui: &mut egui::Ui, board: &d4c_core::ParagonBoard, data: &GameData) {
     let Some(layout) = data.paragon_layout(&board.board_id) else {
         ui.label("Layout do tabuleiro indisponível.");
         return;
