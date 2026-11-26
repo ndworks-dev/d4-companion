@@ -5,6 +5,7 @@ use d4c_core::Build;
 use d4c_data::GameData;
 use eframe::egui;
 
+use crate::hotkeys::{self, Action, Hotkeys};
 use crate::{scanner, views};
 
 const KEY_LAST_INPUT: &str = "last_input";
@@ -37,6 +38,9 @@ pub struct CompanionApp {
     restore_profile: Option<String>,
     pub views: views::ViewState,
     scanner: scanner::Scanner,
+    hotkeys: Hotkeys,
+    rebinding: Option<Action>,
+    pub guide_visible: bool,
 }
 
 impl CompanionApp {
@@ -56,7 +60,12 @@ impl CompanionApp {
             error: None,
             restore_profile,
             views: views::ViewState::default(),
-            scanner: scanner::Scanner::new(&cc.egui_ctx),
+            scanner: scanner::Scanner::default(),
+            hotkeys: Hotkeys::new(&cc.egui_ctx, |a| {
+                storage.and_then(|s| eframe::get_value(s, a.storage_key()))
+            }),
+            rebinding: None,
+            guide_visible: false,
         };
         if !app.input.trim().is_empty() {
             app.start_import(&cc.egui_ctx);
@@ -167,11 +176,74 @@ impl CompanionApp {
         });
     }
 
+    fn hotkey_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Atalhos globais").strong());
+        for action in Action::ALL {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", action.label()));
+                if self.rebinding == Some(action) {
+                    ui.label(
+                        egui::RichText::new("pressione a nova tecla… (Esc cancela)")
+                            .color(egui::Color32::YELLOW),
+                    );
+                    let pressed = ui.input(|i| {
+                        i.events.iter().find_map(|e| match e {
+                            egui::Event::Key {
+                                key,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } => Some((*key, *modifiers)),
+                            _ => None,
+                        })
+                    });
+                    match pressed {
+                        Some((egui::Key::Escape, _)) => self.rebinding = None,
+                        Some((key, mods)) => {
+                            self.rebinding = None;
+                            self.hotkeys.error = match hotkeys::spec_from_egui(key, mods) {
+                                Some(spec) => self
+                                    .hotkeys
+                                    .set(action, &spec)
+                                    .err()
+                                    .map(|e| format!("{e:#}")),
+                                None => Some(format!(
+                                    "a tecla {} não pode ser usada como atalho",
+                                    key.name()
+                                )),
+                            };
+                        }
+                        None => {}
+                    }
+                } else {
+                    ui.monospace(self.hotkeys.spec(action));
+                    if ui.small_button("alterar").clicked() {
+                        self.rebinding = Some(action);
+                    }
+                    if self.hotkeys.spec(action) != action.default_spec()
+                        && ui.small_button("padrão").clicked()
+                    {
+                        self.hotkeys.error = self
+                            .hotkeys
+                            .set(action, action.default_spec())
+                            .err()
+                            .map(|e| format!("{e:#}"));
+                    }
+                }
+            });
+        }
+        if let Some(err) = &self.hotkeys.error {
+            ui.colored_label(egui::Color32::from_rgb(230, 90, 80), err);
+        }
+    }
+
     fn scan_tab(&mut self, ui: &mut egui::Ui) {
+        self.hotkey_settings(ui);
+        ui.separator();
         ui.label(format!(
             "No jogo, passe o mouse sobre um item e aperte {}. O resultado aparece ao lado do \
              tooltip por alguns segundos e fica guardado aqui.",
-            scanner::HOTKEY_LABEL
+            self.hotkeys.spec(Action::Scan)
         ));
         ui.label(
             egui::RichText::new(
@@ -217,6 +289,16 @@ impl eframe::App for CompanionApp {
             .build
             .as_ref()
             .and_then(|b| b.profiles.get(self.profile));
+        // While rebinding, the old key must not fire.
+        let actions = self.hotkeys.drain();
+        if self.rebinding.is_none() {
+            for action in actions {
+                match action {
+                    Action::Scan => self.scanner.trigger(ctx, profile),
+                    Action::Guide => self.guide_visible = !self.guide_visible,
+                }
+            }
+        }
         self.scanner.poll(ctx, profile);
     }
 
@@ -261,6 +343,13 @@ impl eframe::App for CompanionApp {
             .and_then(|b| b.profiles.get(self.profile))
         {
             eframe::set_value(storage, KEY_LAST_PROFILE, &p.name);
+        }
+        for action in Action::ALL {
+            eframe::set_value(
+                storage,
+                action.storage_key(),
+                &self.hotkeys.spec(action).to_string(),
+            );
         }
     }
 }

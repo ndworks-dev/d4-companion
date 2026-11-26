@@ -1,17 +1,14 @@
 //! Global hotkey -> screenshot -> OCR of the hovered tooltip -> comparison
 //! with the build, shown in a small always-on-top overlay next to the tooltip.
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use d4c_core::Profile;
 use d4c_core::scan::{self, Evaluation, ScannedItem, Verdict};
 use eframe::egui::{self, Color32, RichText};
-use global_hotkey::hotkey::{Code, HotKey};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
-pub const HOTKEY_LABEL: &str = "F8";
 const OVERLAY_SECONDS: u64 = 10;
 const OVERLAY_WIDTH: f32 = 360.0;
 
@@ -22,10 +19,8 @@ pub struct ScanResult {
     pub elapsed: Duration,
 }
 
+#[derive(Default)]
 pub struct Scanner {
-    _manager: Option<GlobalHotKeyManager>,
-    hotkey_id: u32,
-    pressed: Receiver<()>,
     running: Option<Receiver<Result<ScanResult>>>,
     pub last: Option<(ScanResult, Instant)>,
     pub history: Vec<Evaluation>,
@@ -34,54 +29,27 @@ pub struct Scanner {
 }
 
 impl Scanner {
-    pub fn new(ctx: &egui::Context) -> Self {
-        let hotkey = HotKey::new(None, Code::F8);
-        let (tx, rx): (Sender<()>, Receiver<()>) = channel();
-        let manager = GlobalHotKeyManager::new().ok();
-        let error = match &manager {
-            Some(m) => m
-                .register(hotkey)
-                .err()
-                .map(|e| format!("não foi possível registrar o atalho {HOTKEY_LABEL}: {e}")),
-            None => Some("não foi possível criar o gerenciador de atalhos".into()),
-        };
-        let id = hotkey.id();
-        let ctx = ctx.clone();
-        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-            if e.id == id && e.state == HotKeyState::Pressed {
-                let _ = tx.send(());
-                ctx.request_repaint();
-            }
-        }));
-        Self {
-            _manager: manager,
-            hotkey_id: id,
-            pressed: rx,
-            running: None,
-            last: None,
-            history: Vec::new(),
-            error,
-            debug_done: false,
-        }
-    }
-
     pub fn is_running(&self) -> bool {
         self.running.is_some()
     }
 
-    /// Call every frame: starts a scan on hotkey press and collects results.
-    pub fn poll(&mut self, ctx: &egui::Context, profile: Option<&Profile>) {
-        let _ = self.hotkey_id;
-        // Debug: scan the test image once, as soon as a build is loaded.
-        let debug_trigger = !self.debug_done && profile.is_some() && debug_scan_image().is_some();
-        if debug_trigger {
-            self.debug_done = true;
+    /// Starts a scan of the hovered tooltip (hotkey pressed).
+    pub fn trigger(&mut self, ctx: &egui::Context, profile: Option<&Profile>) {
+        if self.running.is_some() {
+            return;
         }
-        if (self.pressed.try_iter().count() > 0 || debug_trigger) && self.running.is_none() {
-            match profile {
-                Some(p) => self.start(ctx, p.clone()),
-                None => self.error = Some("Importe uma build antes de ler itens.".into()),
-            }
+        match profile {
+            Some(p) => self.start(ctx, p.clone()),
+            None => self.error = Some("Importe uma build antes de ler itens.".into()),
+        }
+    }
+
+    /// Call every frame: collects results and expires the overlay.
+    pub fn poll(&mut self, ctx: &egui::Context, profile: Option<&Profile>) {
+        // Debug: scan the test image once, as soon as a build is loaded.
+        if !self.debug_done && profile.is_some() && debug_scan_image().is_some() {
+            self.debug_done = true;
+            self.trigger(ctx, profile);
         }
         if let Some(rx) = &self.running
             && let Ok(result) = rx.try_recv()
@@ -178,7 +146,7 @@ fn scan_screen(profile: &Profile) -> Result<ScanResult> {
     let ocr = d4c_vision::Ocr::new()?;
     let Some(tooltip) = d4c_vision::read_tooltip(&ocr, &screen, rel_cursor)? else {
         bail!(
-            "Nenhum tooltip de item na tela. Passe o mouse sobre um item e aperte {HOTKEY_LABEL}."
+            "Nenhum tooltip de item na tela. Passe o mouse sobre um item antes de apertar o atalho."
         );
     };
     let item = ScannedItem::parse(&tooltip.lines);
@@ -232,7 +200,10 @@ pub fn evaluation_ui(ui: &mut egui::Ui, e: &Evaluation) {
             (None, _) => ("✘", Color32::from_gray(120)),
         };
         let priority = m.priority.map(|p| format!(" #{p}")).unwrap_or_default();
-        ui.label(RichText::new(format!("{mark} {}{priority}", m.scanned.text)).color(color));
+        let greater = if m.scanned.greater { " (greater)" } else { "" };
+        ui.label(
+            RichText::new(format!("{mark} {}{priority}{greater}", m.scanned.text)).color(color),
+        );
     }
     for missing in &e.missing {
         ui.label(

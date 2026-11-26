@@ -24,7 +24,12 @@ pub struct ScannedAffix {
     pub value: Option<f64>,
     /// `[min - max]` roll range shown in the tooltip (advanced tooltip mode).
     pub range: Option<(f64, f64)>,
+    /// Shown with the greater-affix icon (orange value).
+    pub greater: bool,
 }
+
+/// Prefix the vision crate adds to lines read with the greater-affix icon.
+pub const GREATER_MARK: &str = "\u{2605} ";
 
 const RARITIES: &[&str] = &[
     "Mythic",
@@ -66,7 +71,18 @@ const STOP: &[&str] = &[
 impl ScannedItem {
     /// Parses tooltip lines, top to bottom.
     pub fn parse<S: AsRef<str>>(lines: &[S]) -> Self {
-        let lines: Vec<&str> = lines.iter().map(|l| l.as_ref().trim()).collect();
+        // The vision crate prefixes greater-affix lines with GREATER_MARK.
+        let greater: Vec<bool> = lines
+            .iter()
+            .map(|l| l.as_ref().trim_start().starts_with(GREATER_MARK.trim_end()))
+            .collect();
+        let lines: Vec<&str> = lines
+            .iter()
+            .map(|l| {
+                let l = l.as_ref().trim();
+                l.strip_prefix(GREATER_MARK.trim_end()).unwrap_or(l).trim()
+            })
+            .collect();
         let mut item = ScannedItem::default();
 
         let type_index = lines.iter().position(|l| is_type_line(l));
@@ -90,8 +106,8 @@ impl ScannedItem {
         };
 
         // Each entry: (text, is_affix). Continuation lines are merged into the previous one.
-        let mut entries: Vec<(String, bool)> = Vec::new();
-        for line in &lines[body_start..] {
+        let mut entries: Vec<(String, bool, bool)> = Vec::new();
+        for (line, &is_greater) in lines[body_start..].iter().zip(&greater[body_start..]) {
             let lower = line.to_ascii_lowercase();
             if STOP.iter().any(|s| lower.contains(s)) {
                 break;
@@ -103,7 +119,7 @@ impl ScannedItem {
             if line.is_empty() || SKIP.iter().any(|s| lower.contains(s)) || is_base_armor(line) {
                 continue;
             }
-            let continues = entries.last().is_some_and(|(prev, prev_is_affix)| {
+            let continues = entries.last().is_some_and(|(prev, prev_is_affix, _)| {
                 if has_open_bracket(prev) {
                     // `x13% Cold Damage Multiplier [7 -` + `10]%`
                     true
@@ -121,16 +137,17 @@ impl ScannedItem {
                     last.0.push(' ');
                     last.0.push_str(line);
                 }
-                _ => entries.push((line.to_string(), starts_affix(line))),
+                _ => entries.push((line.to_string(), starts_affix(line), is_greater)),
             }
         }
 
-        for (text, is_affix) in entries {
+        for (text, is_affix, greater) in entries {
             let text = repair_range_bracket(&text);
             if is_affix {
                 item.affixes.push(ScannedAffix {
                     value: first_number(&text),
                     range: bracket_range(&text),
+                    greater,
                     text,
                 });
             } else {
@@ -576,6 +593,13 @@ fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
         "{ideal_hits}/{wanted} afixos ideais ({})",
         build.slot.label()
     );
+    let greater_hits = affixes
+        .iter()
+        .filter(|a| a.ideal && a.scanned.greater)
+        .count();
+    if greater_hits > 0 {
+        summary.push_str(&format!(", {greater_hits} greater"));
+    }
     if let Some(a) = &aspect_match {
         summary.push_str(&format!(" + aspecto {a}"));
     }
@@ -595,6 +619,27 @@ fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn greater_mark_only_flags_affixes() {
+        let g = GREATER_MARK;
+        let lines = [
+            format!("{g}GHOUL KING'S BLADE"),
+            format!("{g}Ancestral Legendary Sword"),
+            "900 Item Power".to_string(),
+            format!("{g}x50% Critical Strike Damage"),
+            "Multiplier".to_string(),
+            "x13% Cold Damage Multiplier".to_string(),
+            format!("{g}Your Cold damage causes enemies to take more damage."),
+        ];
+        let item = ScannedItem::parse(&lines);
+        assert_eq!(item.name, "GHOUL KING'S BLADE");
+        assert_eq!(item.affixes.len(), 2);
+        assert!(item.affixes[0].greater);
+        assert_eq!(item.affixes[0].text, "x50% Critical Strike Damage Multiplier");
+        assert!(!item.affixes[1].greater);
+        assert!(!item.powers[0].starts_with(g.trim_end()));
+    }
 
     /// Text of the "Foe Gear" tooltip from a real 1080p screenshot.
     const RARE_SWORD: &[&str] = &[

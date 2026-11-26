@@ -146,7 +146,8 @@ fn scan_image(
             (None, _) if m.tempered => "tmp   ".into(),
             (None, _) => "--    ".into(),
         };
-        println!("  {mark}  {}", m.scanned.text);
+        let g = if m.scanned.greater { "  (greater)" } else { "" };
+        println!("  {mark}  {}{g}", m.scanned.text);
     }
     for missing in &eval.missing {
         println!("  falta  {missing}");

@@ -176,16 +176,57 @@ pub fn read_tooltip(
         };
     }
     let rows = merge_rows(crop_lines);
+    let greater: Vec<bool> = rows
+        .iter()
+        .map(|l| is_greater_bullet(screen, &l.rect, scale))
+        .collect();
     // The crop holds a single tooltip: keep everything from the item name down.
     let start = rows
         .iter()
         .position(|l| !l.text.eq_ignore_ascii_case("equipped"))
         .unwrap_or(0);
     Ok(Some(Tooltip {
-        lines: rows[start..].iter().map(|l| clean_line(&l.text)).collect(),
+        lines: rows[start..]
+            .iter()
+            .zip(&greater[start..])
+            .map(|(l, &g)| {
+                let text = clean_line(&l.text);
+                if g {
+                    format!("{GREATER_MARK}{text}")
+                } else {
+                    text
+                }
+            })
+            .collect(),
         rect: found.rect,
         equipped: found.equipped,
     }))
+}
+
+/// Prefix added to tooltip lines whose bullet is the greater-affix icon.
+pub const GREATER_MARK: &str = "\u{2605} ";
+
+/// Greater affixes use an orange star instead of the gray bullet. Looks for
+/// saturated orange pixels in the bullet area just left of the line text.
+fn is_greater_bullet(screen: &RgbaImage, rect: &Rect, scale: f32) -> bool {
+    let x0 = (rect.x - 30.0 * scale).max(0.0) as u32;
+    let x1 = ((rect.x + 75.0 * scale) as u32).min(screen.width());
+    let y0 = rect.y.max(0.0) as u32;
+    let y1 = ((rect.y + rect.h) as u32).min(screen.height());
+    let mut orange = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let [r, g, b, _] = screen.get_pixel(x, y).0;
+            let (r, g, b) = (r as i32, g as i32, b as i32);
+            if r > 200 && (90..=175).contains(&g) && b < 90 {
+                orange += 1;
+            }
+        }
+    }
+    if std::env::var_os("D4C_DEBUG_BULLETS").is_some() {
+        eprintln!("bullet x{x0}-{x1} y{y0}-{y1}: {orange} orange px");
+    }
+    orange as f32 >= 25.0 * scale * scale
 }
 
 /// Grayscale from the brightest channel (so blue/green/orange text becomes
