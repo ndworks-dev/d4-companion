@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use d4c_core::{Affix, Build, Profile, SkillNodeKind, humanize_id};
+use d4c_core::{Affix, Build, Named, Profile, SkillNodeKind, humanize_id};
 use d4c_data::GameData;
 
 #[derive(Parser)]
@@ -60,9 +60,10 @@ fn main() -> Result<()> {
 
 fn pick_profile(build: &Build, wanted: &str) -> Result<usize> {
     if let Ok(n) = wanted.parse::<usize>()
-        && (1..=build.profiles.len()).contains(&n) {
-            return Ok(n - 1);
-        }
+        && (1..=build.profiles.len()).contains(&n)
+    {
+        return Ok(n - 1);
+    }
     if let Some(i) = build
         .profiles
         .iter()
@@ -150,51 +151,41 @@ fn print_items(p: &Profile) {
     println!();
 }
 
+fn names(list: &[Named]) -> String {
+    list.iter()
+        .map(|n| n.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn print_skills(p: &Profile) {
     section("Skills");
-    let bar: Vec<String> = p.skill_bar.iter().map(|s| humanize_id(s)).collect();
-    println!("Skill bar:    {}", bar.join(", "));
-    let ench: Vec<String> = p
-        .enchantments
-        .iter()
-        .map(|s| {
-            humanize_id(s)
-                .trim_start_matches("Enchantment ")
-                .to_string()
-        })
-        .collect();
-    println!("Enchantments: {}", ench.join(", "));
+    println!("Skill bar:    {}", names(&p.skill_bar));
+    println!("Enchantments: {}", names(&p.enchantments));
     for step in &p.skill_steps {
         let total: u32 = step.nodes.iter().map(|n| n.rank).sum();
         println!("\n-- {} ({} points)", step.name, total);
         let taken: Vec<_> = step.nodes.iter().filter(|n| n.rank > 0).collect();
-        let mut others = Vec::new();
-        for n in &taken {
-            match n.kind() {
-                SkillNodeKind::Skill { skill } => {
-                    let mut mods: Vec<String> = taken
-                        .iter()
-                        .filter_map(|m| match m.kind() {
-                            SkillNodeKind::Modifier { skill: s, upgrade } if s == skill => {
-                                Some(upgrade)
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    mods.sort();
-                    println!(
-                        "   {:>2}x {:<18} upgrades: {}",
-                        n.rank,
-                        skill,
-                        mods.join(", ")
-                    );
-                }
-                SkillNodeKind::Other => others.push(format!("{}x {}", n.rank, n.name)),
-                SkillNodeKind::Modifier { .. } => {}
-            }
+        for skill in taken.iter().filter(|n| n.kind == SkillNodeKind::Skill) {
+            let upgrades: Vec<&str> = taken
+                .iter()
+                .filter(|m| m.kind == SkillNodeKind::Upgrade && m.power == skill.power)
+                .map(|m| m.name.as_str())
+                .collect();
+            println!(
+                "   {:>2}x {:<20} {}",
+                skill.rank,
+                skill.name,
+                upgrades.join(" / ")
+            );
         }
-        if !others.is_empty() {
-            println!("   passives: {}", others.join(", "));
+        let passives: Vec<String> = taken
+            .iter()
+            .filter(|n| matches!(n.kind, SkillNodeKind::Passive | SkillNodeKind::Other))
+            .map(|n| format!("{}x {}", n.rank, n.name))
+            .collect();
+        if !passives.is_empty() {
+            println!("   passives: {}", passives.join(", "));
         }
     }
     println!();
@@ -223,7 +214,7 @@ fn print_paragon(p: &Profile, all_steps: bool) {
                 glyph
             );
             if !b.notable_nodes.is_empty() {
-                println!("      notable: {}", b.notable_nodes.join(", "));
+                println!("      notable: {}", names(&b.notable_nodes));
             }
         }
     }
@@ -241,11 +232,11 @@ fn print_mercenaries(p: &Profile) {
         println!("   - {}", s.name);
     }
     if let Some(r) = &m.reinforcement {
-        println!(
-            "Reinforcement: {} -> {}",
-            r.name,
-            m.reinforcement_skill.as_deref().unwrap_or("?")
-        );
+        let skill = m
+            .reinforcement_skill
+            .as_ref()
+            .map_or("?", |s| s.name.as_str());
+        println!("Reinforcement: {} -> {}", r.name, skill);
     }
     println!();
 }

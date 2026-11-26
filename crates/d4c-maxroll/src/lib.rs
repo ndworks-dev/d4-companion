@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use anyhow::{Context, Result, bail};
 use d4c_core::*;
 use d4c_data::GameData;
+use d4c_data::text::TextFile;
 use serde::Deserialize;
 
 const PROFILE_API: &str = "https://planners.maxroll.gg/profiles/d4";
@@ -207,6 +208,9 @@ pub fn import(
 
 fn resolve(name: String, id: &str, raw: PlannerData, data: &GameData) -> Build {
     let class_tree = detect_class_tree(&raw.profiles, data);
+    if let Some(text) = data.text() {
+        text.prefetch(&text_files_for(&raw, class_tree.as_deref(), data));
+    }
     let profiles = raw
         .profiles
         .iter()
@@ -306,8 +310,18 @@ fn resolve_profile(
         name: p.name.clone(),
         level: p.level.unwrap_or_default(),
         items: build_items,
-        skill_bar: p.skill_bar.iter().flatten().cloned().collect(),
-        enchantments: p.enchants.iter().flatten().cloned().collect(),
+        skill_bar: p
+            .skill_bar
+            .iter()
+            .flatten()
+            .map(|s| named_power(s, data))
+            .collect(),
+        enchantments: p
+            .enchants
+            .iter()
+            .flatten()
+            .map(|s| named_power(s, data))
+            .collect(),
         skill_steps,
         paragon_steps,
         mercenary: p.mercenary.as_ref().map(|m| resolve_mercenary(m, data)),
@@ -417,10 +431,11 @@ fn fill_placeholders(template: &str, values: &[f64], percent: bool) -> String {
     let mut out = String::with_capacity(template.len() + 8);
     for c in template.chars() {
         if c == '#'
-            && let Some(&v) = values.next() {
-                out.push_str(&format_value(if percent { v * 100.0 } else { v }));
-                continue;
-            }
+            && let Some(&v) = values.next()
+        {
+            out.push_str(&format_value(if percent { v * 100.0 } else { v }));
+            continue;
+        }
         out.push(c);
     }
     out
@@ -448,13 +463,25 @@ fn resolve_tree_nodes(
             let reward_id = tree_nodes
                 .and_then(|t| t.get(&node_id))
                 .and_then(|n| n.reward_id.clone());
-            let name = reward_id
-                .as_deref()
-                .map(humanize_id)
+            let reward = reward_id.as_deref().and_then(|r| data.skill_reward(r));
+            let kind = reward
+                .map(|r| SkillNodeKind::from_reward_type(r.kind))
+                .unwrap_or(SkillNodeKind::Other);
+            let text_name = reward.and_then(|r| {
+                let text = data.text()?;
+                match (kind, r.mod_hash) {
+                    (SkillNodeKind::Upgrade, Some(hash)) => text.power_mod_name(&r.power, hash),
+                    _ => text.power_name(&r.power),
+                }
+            });
+            let name = text_name
+                .or_else(|| reward_id.as_deref().map(humanize_id))
                 .unwrap_or_else(|| format!("Node {node_id}"));
             Some(SkillNode {
                 node_id,
                 reward_id,
+                power: reward.map(|r| r.power.clone()),
+                kind,
                 name,
                 rank,
             })
@@ -462,6 +489,83 @@ fn resolve_tree_nodes(
         .collect();
     out.sort_by_key(|n| n.node_id);
     out
+}
+
+/// A power (skill, enchantment, mercenary skill) with its English name.
+fn named_power(power: &str, data: &GameData) -> Named {
+    Named {
+        id: power.to_string(),
+        name: data
+            .text()
+            .and_then(|t| t.power_name(power))
+            .unwrap_or_else(|| humanize_id(power)),
+    }
+}
+
+/// Every d4data file the build's names come from, so they can be fetched in parallel.
+fn text_files_for(raw: &PlannerData, class_tree: Option<&str>, data: &GameData) -> Vec<TextFile> {
+    let mut files = Vec::new();
+    let mut add_reward_files = |tree: Option<&str>, node_ids: &mut dyn Iterator<Item = &String>| {
+        let Some(nodes) = tree.and_then(|t| data.skill_tree(t)) else {
+            return;
+        };
+        for id in node_ids {
+            let reward = id
+                .parse()
+                .ok()
+                .and_then(|n: u32| nodes.get(&n))
+                .and_then(|n| n.reward_id.as_deref())
+                .and_then(|r| data.skill_reward(r));
+            if let Some(r) = reward {
+                files.push(TextFile::StringList(format!("Power_{}", r.power)));
+                if r.mod_hash.is_some() {
+                    files.push(TextFile::Power(r.power.clone()));
+                }
+            }
+        }
+    };
+    for p in &raw.profiles {
+        for step in p.skill_tree.iter().flat_map(|t| &t.steps) {
+            add_reward_files(class_tree, &mut step.data.keys());
+        }
+        if let Some(m) = &p.mercenary {
+            let tree = data.mercenary(&m.id).and_then(|i| i.tree.as_deref());
+            add_reward_files(tree, &mut m.tree.keys());
+        }
+    }
+    for p in &raw.profiles {
+        let powers = p.skill_bar.iter().chain(&p.enchants).flatten();
+        let support = p.mercenary.iter().flat_map(|m| m.support_skills.first());
+        for power in powers.chain(support) {
+            files.push(TextFile::StringList(format!("Power_{power}")));
+        }
+        for board in p
+            .paragon
+            .iter()
+            .flat_map(|t| &t.steps)
+            .flat_map(|s| &s.data)
+        {
+            let Some(layout) = data.paragon_layout(&board.id) else {
+                continue;
+            };
+            for idx in board.nodes.keys().filter_map(|k| k.parse::<usize>().ok()) {
+                if let Some(Some(node)) = layout.nodes.get(idx)
+                    && is_notable(node)
+                {
+                    files.push(TextFile::StringList(format!("ParagonNode_{node}")));
+                }
+            }
+        }
+    }
+    files.sort_by_key(|f| format!("{f:?}"));
+    files.dedup();
+    files
+}
+
+fn is_notable(paragon_node: &str) -> bool {
+    ["Rare", "Legendary", "Socket"]
+        .iter()
+        .any(|k| paragon_node.contains(k))
 }
 
 fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
@@ -473,10 +577,13 @@ fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
             nodes
                 .iter()
                 .filter_map(|&i| l.nodes.get(i as usize).cloned().flatten())
-                .filter(|n| {
-                    ["Rare", "Legendary", "Socket"]
-                        .iter()
-                        .any(|k| n.contains(k))
+                .filter(|n| is_notable(n))
+                .map(|id| Named {
+                    name: data
+                        .text()
+                        .and_then(|t| t.paragon_node_name(&id))
+                        .unwrap_or_else(|| humanize_id(&id)),
+                    id,
                 })
                 .collect()
         })
@@ -532,14 +639,8 @@ fn resolve_mercenary(m: &RawMercenary, data: &GameData) -> MercenarySetup {
             id: id.clone(),
             name: mercenary_name(id),
         }),
-        reinforcement_skill: m.support_skills.first().map(|s| humanize_skill(s)),
-        reinforcement_trigger: m.support_skills.get(1).map(|s| humanize_id(s)),
+        reinforcement_skill: m.support_skills.first().map(|s| named_power(s, data)),
     }
-}
-
-/// `Mercenary_CursedChild_Wither` -> `Wither`.
-fn humanize_skill(id: &str) -> String {
-    humanize_id(id.rsplit('_').next().unwrap_or(id))
 }
 
 #[cfg(test)]

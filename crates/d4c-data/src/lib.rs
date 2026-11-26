@@ -5,6 +5,10 @@
 //! - Diablo4Companion data files (MIT, josdemmers/Diablo4Companion): affixes,
 //!   aspects, uniques, runes, paragon board and glyph names.
 //! - Maxroll's public game data: skill trees, mercenaries and paragon board layouts.
+//! - DiabloTools/d4data: English names of skills, upgrades and paragon nodes
+//!   (see [`text`]), fetched per build.
+
+pub mod text;
 
 use std::collections::HashMap;
 use std::fs;
@@ -56,13 +60,23 @@ pub struct ParagonBoardLayout {
     pub nodes: Vec<Option<String>>,
 }
 
+/// What a skill tree node grants (from Maxroll's `skillTreeRewards`).
+#[derive(Debug, Clone)]
+pub struct SkillReward {
+    /// 0 = skill, 1 = skill upgrade, 2 = passive.
+    pub kind: u32,
+    pub power: String,
+    /// Name hash of the upgrade inside the power (upgrades only).
+    pub mod_hash: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MercenaryInfo {
     pub skills: Vec<String>,
     pub tree: Option<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct GameData {
     pub maxroll_version: String,
     affixes_by_sno: HashMap<u64, AffixInfo>,
@@ -75,6 +89,8 @@ pub struct GameData {
     skill_trees: HashMap<String, HashMap<u32, SkillTreeNode>>,
     paragon_layouts: HashMap<String, ParagonBoardLayout>,
     mercenaries: HashMap<String, MercenaryInfo>,
+    skill_rewards: HashMap<String, SkillReward>,
+    text: Option<text::GameText>,
 }
 
 /// Where downloaded data files are kept: `%LOCALAPPDATA%\d4-companion\data`.
@@ -113,6 +129,11 @@ impl GameData {
         data.glyph_names =
             load_name_list(&fetch("ParagonGlyphs.enUS.json", &d4c("ParagonGlyphs"))?)?;
         data.load_maxroll(&fetch("maxroll-data.min.json", MAXROLL_DATA_URL)?)?;
+        data.text = Some(text::GameText::new(
+            client,
+            cache_dir.to_path_buf(),
+            refresh,
+        ));
         Ok(data)
     }
 
@@ -160,6 +181,15 @@ impl GameData {
 
     pub fn mercenary(&self, id: &str) -> Option<&MercenaryInfo> {
         self.mercenaries.get(id)
+    }
+
+    pub fn skill_reward(&self, reward_id: &str) -> Option<&SkillReward> {
+        self.skill_rewards.get(reward_id)
+    }
+
+    /// Game text lookups (names of skills, upgrades, paragon nodes).
+    pub fn text(&self) -> Option<&text::GameText> {
+        self.text.as_ref()
     }
 
     fn load_affixes(&mut self, path: &Path) -> Result<()> {
@@ -313,6 +343,22 @@ impl GameData {
                     MercenaryInfo {
                         skills,
                         tree: merc["tree"].as_str().map(str::to_string),
+                    },
+                );
+            }
+        }
+
+        if let Some(rewards) = root["skillTreeRewards"].as_object() {
+            for (id, r) in rewards {
+                let Some(power) = r["power"].as_str() else {
+                    continue;
+                };
+                self.skill_rewards.insert(
+                    id.clone(),
+                    SkillReward {
+                        kind: r["type"].as_u64().unwrap_or_default() as u32,
+                        power: power.to_string(),
+                        mod_hash: r["mod"].as_u64(),
                     },
                 );
             }

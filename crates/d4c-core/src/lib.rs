@@ -23,11 +23,18 @@ pub struct Profile {
     pub name: String,
     pub level: u32,
     pub items: Vec<BuildItem>,
-    pub skill_bar: Vec<String>,
-    pub enchantments: Vec<String>,
+    pub skill_bar: Vec<Named>,
+    pub enchantments: Vec<Named>,
     pub skill_steps: Vec<SkillStep>,
     pub paragon_steps: Vec<ParagonStep>,
     pub mercenary: Option<MercenarySetup>,
+}
+
+/// An internal game id with its English display name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -122,10 +129,35 @@ pub struct SkillStep {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillNode {
     pub node_id: u32,
-    /// Internal reward id, e.g. `Sorcerer_IceSpikes`.
+    /// Internal reward id, e.g. `Sorc_Mod_FrozenOrb_UpgradeB`.
     pub reward_id: Option<String>,
+    /// Power the node belongs to, e.g. `Sorcerer_FrozenOrb`. Upgrades share their skill's power.
+    pub power: Option<String>,
+    pub kind: SkillNodeKind,
+    /// English name, e.g. `Shattered Path`.
     pub name: String,
     pub rank: u32,
+}
+
+/// What a skill tree node grants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillNodeKind {
+    Skill,
+    Upgrade,
+    Passive,
+    Other,
+}
+
+impl SkillNodeKind {
+    /// From Maxroll's reward `type` (0 = skill, 1 = upgrade, 2 = passive).
+    pub fn from_reward_type(kind: u32) -> Self {
+        match kind {
+            0 => Self::Skill,
+            1 => Self::Upgrade,
+            2 => Self::Passive,
+            _ => Self::Other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,7 +177,7 @@ pub struct ParagonBoard {
     pub nodes: Vec<u32>,
     pub width: Option<u32>,
     /// Notable (rare/legendary/socket) nodes taken on this board, by internal id.
-    pub notable_nodes: Vec<String>,
+    pub notable_nodes: Vec<Named>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,44 +192,13 @@ pub struct MercenarySetup {
     pub main: Mercenary,
     pub main_skills: Vec<SkillNode>,
     pub reinforcement: Option<Mercenary>,
-    pub reinforcement_skill: Option<String>,
-    pub reinforcement_trigger: Option<String>,
+    pub reinforcement_skill: Option<Named>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mercenary {
     pub id: String,
     pub name: String,
-}
-
-/// What a skill tree node unlocks, parsed from its reward id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkillNodeKind {
-    /// `Sorc_Unlock_IceArmor`: the skill itself.
-    Skill { skill: String },
-    /// `Sorc_Mod_Blizzard_UpgradeB`: an upgrade of a skill.
-    Modifier { skill: String, upgrade: String },
-    /// Anything else (passives, key passives).
-    Other,
-}
-
-impl SkillNode {
-    pub fn kind(&self) -> SkillNodeKind {
-        let Some(id) = self.reward_id.as_deref() else {
-            return SkillNodeKind::Other;
-        };
-        let parts: Vec<&str> = id.split('_').collect();
-        match parts.as_slice() {
-            [_, "Unlock", skill] => SkillNodeKind::Skill {
-                skill: humanize_id(skill),
-            },
-            [_, "Mod", skill, upgrade] => SkillNodeKind::Modifier {
-                skill: humanize_id(skill),
-                upgrade: upgrade.trim_start_matches("Upgrade").to_string(),
-            },
-            _ => SkillNodeKind::Other,
-        }
-    }
 }
 
 /// Turns an internal id like `X1_Sorcerer_Familiar` or `Sorc_Unlock_IceArmor`
@@ -229,6 +230,7 @@ pub fn humanize_id(id: &str) -> String {
         "Passive",
         "Generic",
         "Class",
+        "Enchantment",
     ];
     let parts: Vec<&str> = id.split('_').filter(|p| !p.is_empty()).collect();
     let kept: Vec<&str> = parts
@@ -280,9 +282,6 @@ mod tests {
             humanize_id("Mercenary_CursedChild_Wither"),
             "Cursed Child Wither"
         );
-        assert_eq!(
-            humanize_id("Sorcerer_Enchantment_FrozenOrb"),
-            "Enchantment Frozen Orb"
-        );
+        assert_eq!(humanize_id("Sorcerer_Enchantment_FrozenOrb"), "Frozen Orb");
     }
 }
