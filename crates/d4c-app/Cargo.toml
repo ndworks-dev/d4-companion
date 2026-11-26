@@ -1,0 +1,16 @@
+[package]
+name = "d4c-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+eframe.workspace = true
+d4c-core.workspace = true
+d4c-data.workspace = true
+d4c-maxroll.workspace = true
+
+[[bin]]
+name = "d4-companion"
+path = "src/main.rs"

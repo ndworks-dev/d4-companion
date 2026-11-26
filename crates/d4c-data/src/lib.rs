@@ -53,6 +53,14 @@ pub struct SkillTreeNode {
     pub y: f64,
 }
 
+/// A line between two skill tree nodes, optionally bent through `corners`.
+#[derive(Debug, Clone)]
+pub struct SkillTreeEdge {
+    pub from: u32,
+    pub to: u32,
+    pub corners: Vec<(f64, f64)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ParagonBoardLayout {
     pub width: u32,
@@ -87,6 +95,7 @@ pub struct GameData {
     paragon_board_names: HashMap<String, String>,
     glyph_names: HashMap<String, String>,
     skill_trees: HashMap<String, HashMap<u32, SkillTreeNode>>,
+    skill_tree_edges: HashMap<String, Vec<SkillTreeEdge>>,
     paragon_layouts: HashMap<String, ParagonBoardLayout>,
     mercenaries: HashMap<String, MercenaryInfo>,
     skill_rewards: HashMap<String, SkillReward>,
@@ -173,6 +182,13 @@ impl GameData {
 
     pub fn skill_tree(&self, tree: &str) -> Option<&HashMap<u32, SkillTreeNode>> {
         self.skill_trees.get(tree)
+    }
+
+    pub fn skill_tree_edges(&self, tree: &str) -> &[SkillTreeEdge] {
+        self.skill_tree_edges
+            .get(tree)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     pub fn paragon_layout(&self, board_id: &str) -> Option<&ParagonBoardLayout> {
@@ -288,6 +304,40 @@ impl GameData {
 
         if let Some(trees) = root["skillTrees"].as_object() {
             for (name, tree) in trees {
+                let raw_nodes = tree["nodes"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                // Connections reference nodes by their index in the array.
+                let index_to_id: Vec<Option<u32>> = raw_nodes
+                    .iter()
+                    .map(|n| n["id"].as_u64().and_then(|id| u32::try_from(id).ok()))
+                    .collect();
+                let edges = tree["connections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        let id = |key: &str| {
+                            index_to_id
+                                .get(usize::try_from(c[key].as_u64()?).ok()?)
+                                .copied()
+                                .flatten()
+                        };
+                        let corners = c["corners"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|p| Some((p["x"].as_f64()?, p["y"].as_f64()?)))
+                            .collect();
+                        Some(SkillTreeEdge {
+                            from: id("node1")?,
+                            to: id("node2")?,
+                            corners,
+                        })
+                    })
+                    .collect();
+                self.skill_tree_edges.insert(name.clone(), edges);
                 let nodes = tree["nodes"]
                     .as_array()
                     .into_iter()

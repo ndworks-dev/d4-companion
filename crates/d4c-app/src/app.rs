@@ -1,0 +1,222 @@
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
+use d4c_core::Build;
+use d4c_data::GameData;
+use eframe::egui;
+
+use crate::views;
+
+const KEY_LAST_INPUT: &str = "last_input";
+const KEY_LAST_PROFILE: &str = "last_profile";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Items,
+    Skills,
+    Paragon,
+    Mercenaries,
+}
+
+struct Imported {
+    data: Arc<GameData>,
+    build: Build,
+    default_profile: usize,
+}
+
+pub struct CompanionApp {
+    input: String,
+    data: Option<Arc<GameData>>,
+    build: Option<Build>,
+    profile: usize,
+    tab: Tab,
+    loading: Option<Receiver<anyhow::Result<Imported>>>,
+    error: Option<String>,
+    /// Profile name to restore after the first import of a session.
+    restore_profile: Option<String>,
+    pub views: views::ViewState,
+}
+
+impl CompanionApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, link: Option<String>) -> Self {
+        let storage = cc.storage;
+        let input = link
+            .or_else(|| storage.and_then(|s| eframe::get_value::<String>(s, KEY_LAST_INPUT)))
+            .unwrap_or_default();
+        let restore_profile = storage.and_then(|s| eframe::get_value(s, KEY_LAST_PROFILE));
+        let mut app = Self {
+            input,
+            data: None,
+            build: None,
+            profile: 0,
+            tab: initial_tab(),
+            loading: None,
+            error: None,
+            restore_profile,
+            views: views::ViewState::default(),
+        };
+        if !app.input.trim().is_empty() {
+            app.start_import(&cc.egui_ctx);
+        }
+        app
+    }
+
+    fn start_import(&mut self, ctx: &egui::Context) {
+        let input = self.input.trim().to_string();
+        let cached = self.data.clone();
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let data = match cached {
+                    Some(d) => d,
+                    None => Arc::new(GameData::load(&d4c_data::default_cache_dir(), false)?),
+                };
+                let client = d4c_data::http_client()?;
+                let planner = d4c_maxroll::resolve_input(&input, &client)?;
+                let (build, default_profile) = d4c_maxroll::import(&planner, &data, &client)?;
+                Ok(Imported {
+                    data,
+                    build,
+                    default_profile,
+                })
+            })();
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.loading = Some(rx);
+        self.error = None;
+    }
+
+    fn poll_import(&mut self) {
+        let Some(rx) = &self.loading else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.loading = None;
+        match result {
+            Ok(imported) => {
+                let restored = self
+                    .restore_profile
+                    .take()
+                    .and_then(|name| imported.build.profiles.iter().position(|p| p.name == name));
+                self.profile = restored.unwrap_or(imported.default_profile);
+                self.data = Some(imported.data);
+                self.build = Some(imported.build);
+                self.views = views::ViewState::default();
+            }
+            Err(err) => self.error = Some(format!("{err:#}")),
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Build:");
+            let field = egui::TextEdit::singleline(&mut self.input)
+                .hint_text("link do planner ou do guia do Maxroll")
+                .desired_width(520.0);
+            let response = ui.add(field);
+            let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let busy = self.loading.is_some();
+            if (ui
+                .add_enabled(!busy, egui::Button::new("Importar"))
+                .clicked()
+                || submitted)
+                && !busy
+                && !self.input.trim().is_empty()
+            {
+                self.start_import(ui.ctx());
+            }
+            if busy {
+                ui.spinner();
+                ui.label("carregando…");
+            }
+
+            if let Some(build) = &self.build {
+                ui.separator();
+                let current = build
+                    .profiles
+                    .get(self.profile)
+                    .map_or("", |p| p.name.as_str());
+                egui::ComboBox::from_id_salt("profile")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (i, p) in build.profiles.iter().enumerate() {
+                            ui.selectable_value(&mut self.profile, i, &p.name);
+                        }
+                    });
+            }
+        });
+        if let Some(err) = &self.error {
+            ui.colored_label(egui::Color32::from_rgb(230, 90, 80), err);
+        }
+        if let Some(build) = &self.build {
+            ui.horizontal(|ui| {
+                ui.heading(&build.name);
+                ui.label(format!("({})", build.class));
+                ui.hyperlink_to("abrir no Maxroll", &build.source.url);
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Items, "Itens");
+            ui.selectable_value(&mut self.tab, Tab::Skills, "Skills");
+            ui.selectable_value(&mut self.tab, Tab::Paragon, "Paragon");
+            ui.selectable_value(&mut self.tab, Tab::Mercenaries, "Mercenários");
+        });
+    }
+}
+
+impl eframe::App for CompanionApp {
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_import();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("top").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.top_bar(ui);
+            ui.add_space(2.0);
+        });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            let (Some(build), Some(data)) = (&self.build, &self.data) else {
+                ui.centered_and_justified(|ui| {
+                    ui.label("Cole o link de uma build do Maxroll e clique em Importar.");
+                });
+                return;
+            };
+            let Some(profile) = build.profiles.get(self.profile) else {
+                return;
+            };
+            match self.tab {
+                Tab::Items => views::items(ui, profile),
+                Tab::Skills => views::skills(ui, profile, &build.class, data, &mut self.views),
+                Tab::Paragon => views::paragon(ui, profile, data, &mut self.views),
+                Tab::Mercenaries => views::mercenaries(ui, profile),
+            }
+        });
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, KEY_LAST_INPUT, &self.input);
+        if let Some(p) = self
+            .build
+            .as_ref()
+            .and_then(|b| b.profiles.get(self.profile))
+        {
+            eframe::set_value(storage, KEY_LAST_PROFILE, &p.name);
+        }
+    }
+}
+
+/// Debug builds accept `D4C_TAB=skills|paragon|mercenaries` to open on a tab
+/// (handy for screenshots); release builds always start on Items.
+fn initial_tab() -> Tab {
+    if !cfg!(debug_assertions) {
+        return Tab::Items;
+    }
+    match std::env::var("D4C_TAB").as_deref() {
+        Ok("skills") => Tab::Skills,
+        Ok("paragon") => Tab::Paragon,
+        Ok("mercenaries") => Tab::Mercenaries,
+        _ => Tab::Items,
+    }
+}
