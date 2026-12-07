@@ -333,9 +333,9 @@ impl CompanionApp {
                     for (i, e) in self.scanner.history.iter().enumerate() {
                         ui.push_id(i, |ui| {
                             ui.vertical(|ui| {
-                                ui.set_width(380.0);
+                                ui.set_width(390.0);
                                 let image = scanner::build_image(e, profile, data);
-                                scanner::evaluation_tooltip(ui, e, image);
+                                scanner::evaluation_tooltip(ui, e, image, 390.0 / 21.5);
                             });
                         });
                     }
@@ -348,6 +348,7 @@ impl CompanionApp {
 impl eframe::App for CompanionApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_import();
+        crate::icons::install_fonts(ctx);
         let profile = self
             .build
             .as_ref()

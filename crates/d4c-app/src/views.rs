@@ -8,7 +8,8 @@ use eframe::egui::{
 };
 
 use crate::icons;
-use crate::tooltip::{self, Mark, Tone};
+use crate::icons::FrameKind;
+use crate::tooltip::{Mark, Tip, Tone};
 use crate::theme::{self, BLOOD, GREATER, LINE2, LINE3, MUTED, PANEL, TEXT, TEXT2};
 
 const SECOND_ASPECT: Color32 = Color32::from_rgb(0x4F, 0xC9, 0xA4);
@@ -376,7 +377,7 @@ pub fn items(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut 
 
 const GAP: f32 = 16.0;
 const DETAIL_MIN: f32 = 380.0;
-const DETAIL_MAX: f32 = 620.0;
+const DETAIL_MAX: f32 = 440.0;
 
 fn equipment(
     ui: &mut egui::Ui,
@@ -432,7 +433,15 @@ fn equipment(
 
 /// The selected build item, drawn as a game tooltip.
 fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
-    let accent = rarity_color(item.rarity);
+    let kind = match item.rarity {
+        Rarity::Legendary => FrameKind::Legendary,
+        Rarity::Unique => FrameKind::Unique,
+        Rarity::Mythic => FrameKind::Mythic,
+        Rarity::Set => FrameKind::Set,
+        Rarity::Other => FrameKind::Common,
+    };
+    let fit = Tip::fitting(kind, ui.available_width());
+    let tip = Tip::new(kind, fit.em.clamp(14.0, 20.0));
     let name = item_titles(item)
         .into_iter()
         .map(|(t, _)| t)
@@ -442,18 +451,17 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
     if item.rarity == Rarity::Legendary
         && let Some(base) = &item.name
     {
-        stats.push(base.clone());
+        stats.push((base.clone(), TEXT));
     }
-    tooltip::frame(ui, accent, |ui| {
-        tooltip::header(
+    tip.frame(ui, |ui| {
+        tip.header(
             ui,
             &name,
             &item_subtitle(item),
             &stats,
-            accent,
             data.item_image(&item.game_id),
         );
-        tooltip::separator(ui);
+        tip.separator(ui);
 
         // Uniques have fixed affixes; legendaries pick 4 of the listed ones.
         let ideal = if item.rarity == Rarity::Legendary {
@@ -463,50 +471,39 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
         };
         for (i, a) in item.affixes.iter().enumerate() {
             if i == ideal {
-                ui.add_space(4.0);
-                tooltip::section(ui, "Alternativas");
+                tip.section(ui, "Alternativas");
             }
             let text = a
                 .text
                 .clone()
                 .unwrap_or_else(|| format!("? afixo {}", a.id));
-            let wanted = i < ideal;
             let mark = if a.greater { Mark::Greater } else { Mark::Bullet };
-            let tone = if wanted { Tone::Normal } else { Tone::Dim };
-            tooltip::line(ui, mark, tone, &text, &[]);
+            let tone = if i < ideal { Tone::Normal } else { Tone::Dim };
+            tip.line(ui, mark, tone, &text, &[]);
         }
         if !item.tempered.is_empty() {
-            ui.add_space(4.0);
-            tooltip::section(ui, "Tempering");
+            tip.section(ui, "Tempering");
             for t in &item.tempered {
                 let text = t
                     .text
                     .clone()
                     .unwrap_or_else(|| format!("? afixo {}", t.id));
-                let mark = if t.greater { Mark::Greater } else { Mark::Tempered };
-                tooltip::line(ui, mark, Tone::Tempered, &text, &[]);
+                tip.line(ui, Mark::Tempered, Tone::Normal, &text, &[]);
             }
         }
-        if !item.aspects.is_empty() {
-            tooltip::separator(ui);
-            for asp in &item.aspects {
-                let name = asp
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("? aspecto {}", asp.id));
-                let text = match &asp.description {
-                    Some(desc) => format!("{name}: {desc}"),
-                    None => name,
-                };
-                tooltip::line(ui, Mark::Power, Tone::Power, &text, &[]);
-            }
+        for asp in &item.aspects {
+            let name = asp
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("? aspecto {}", asp.id));
+            let text = match &asp.description {
+                Some(desc) => format!("{name}: {desc}"),
+                None => name,
+            };
+            tip.line(ui, Mark::Power, Tone::Power, &text, &[]);
         }
-        if !item.sockets.is_empty() {
-            tooltip::separator(ui);
-            tooltip::section(ui, "Engastes");
-            for socket in &item.sockets {
-                tooltip::line(ui, Mark::Socket, Tone::Normal, socket, &[]);
-            }
+        for socket in &item.sockets {
+            tip.line(ui, Mark::Socket, Tone::Normal, socket, &[]);
         }
     });
 }

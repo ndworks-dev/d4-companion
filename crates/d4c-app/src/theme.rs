@@ -36,20 +36,22 @@ pub const BLOOD: Color32 = Color32::from_rgb(0xB0, 0x22, 0x22);
 
 const SEMIBOLD: &str = "semibold";
 
-const SERIF: &str = "serif";
-const SERIF_BOLD: &str = "serif-bold";
+/// Font families of the game-like tooltips. The game's own fonts are put in
+/// front of them once downloaded (see `icons`); until then a system serif
+/// stands in.
+pub const D4_BODY: &str = "d4-body";
+pub const D4_ITALIC: &str = "d4-italic";
+/// Item names (Exocet).
+pub const D4_TITLE: &str = "d4-title";
+/// Header bars like EQUIPPED.
+pub const D4_HEADER: &str = "d4-header";
 
 pub fn semibold() -> FontFamily {
     FontFamily::Name(SEMIBOLD.into())
 }
 
-/// Serif for the game-like item tooltips.
-pub fn serif() -> FontFamily {
-    FontFamily::Name(SERIF.into())
-}
-
-pub fn serif_bold() -> FontFamily {
-    FontFamily::Name(SERIF_BOLD.into())
+pub fn d4(family: &str) -> FontFamily {
+    FontFamily::Name(family.into())
 }
 
 pub fn apply(ctx: &egui::Context) {
@@ -79,32 +81,39 @@ pub fn apply(ctx: &egui::Context) {
         semibold(),
         std::iter::once(SEMIBOLD.to_string()).chain(fallback.clone()).collect(),
     );
-    // Game-like tooltips use a serif. It is read from the system at runtime
-    // (not shipped); without it they fall back to Plex.
-    // Palatino is closest to the game's text (and has lining figures); Georgia
-    // is the fallback.
+    // Stand-ins for the game fonts, read from the system (not shipped):
+    // Palatino is closest, Georgia next, Plex last.
     let fonts_dir = std::env::var_os("WINDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| "C:\\Windows".into())
         .join("Fonts");
-    for (family, files, plex) in [
-        (SERIF, ["pala.ttf", "georgia.ttf"], "plex"),
-        (SERIF_BOLD, ["palab.ttf", "georgiab.ttf"], SEMIBOLD),
+    for (name, files) in [
+        ("sys-serif", ["pala.ttf", "georgia.ttf"]),
+        ("sys-serif-bold", ["palab.ttf", "georgiab.ttf"]),
+        ("sys-serif-italic", ["palai.ttf", "georgiai.ttf"]),
     ] {
-        let found = files
+        if let Some(bytes) = files
             .iter()
-            .find_map(|file| std::fs::read(fonts_dir.join(file)).ok());
-        let first = match found {
-            Some(bytes) => {
-                fonts
-                    .font_data
-                    .insert(family.into(), Arc::new(FontData::from_owned(bytes)));
-                family
-            }
-            None => plex,
+            .find_map(|file| std::fs::read(fonts_dir.join(file)).ok())
+        {
+            fonts
+                .font_data
+                .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+        }
+    }
+    for (family, stand_in) in [
+        (D4_BODY, "sys-serif"),
+        (D4_ITALIC, "sys-serif-italic"),
+        (D4_TITLE, "sys-serif-bold"),
+        (D4_HEADER, "sys-serif"),
+    ] {
+        let first = if fonts.font_data.contains_key(stand_in) {
+            stand_in
+        } else {
+            "plex"
         };
         fonts.families.insert(
-            FontFamily::Name(family.into()),
+            d4(family),
             std::iter::once(first.to_string())
                 .chain(fallback.iter().cloned())
                 .collect(),
