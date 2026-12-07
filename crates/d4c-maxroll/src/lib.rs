@@ -333,9 +333,11 @@ fn resolve_profile(
     class_tree: Option<&str>,
     data: &GameData,
 ) -> Profile {
-    let mut build_items: Vec<BuildItem> = p
-        .items
-        .iter()
+    // In planner slot order: charms share a slot, and the map has no order.
+    let mut slots: Vec<(&String, &u64)> = p.items.iter().collect();
+    slots.sort_by_key(|(slot, _)| slot.parse::<u32>().unwrap_or(u32::MAX));
+    let mut build_items: Vec<BuildItem> = slots
+        .into_iter()
         .filter_map(|(slot, item_key)| {
             let raw = items.get(&item_key.to_string())?;
             Some(resolve_item(slot_from_key(slot), raw, data))
@@ -420,7 +422,11 @@ fn resolve_item(slot: Slot, raw: &RawItem, data: &GameData) -> BuildItem {
     };
     let unique = data.unique_item(&raw.id);
     let unique_name = data.unique_item_name(&raw.id);
-    let name = unique_name.clone().or_else(|| raw.name.clone());
+    // Unique seals and charms are missing from the unique list: ask the game text.
+    let name = unique_name
+        .clone()
+        .or_else(|| raw.name.clone())
+        .or_else(|| data.text().and_then(|t| t.item_name(&raw.id)));
 
     let mut aspects: Vec<Aspect> = Vec::new();
     let mut affixes = Vec::new();
@@ -443,6 +449,19 @@ fn resolve_item(slot: Slot, raw: &RawItem, data: &GameData) -> BuildItem {
         }
         affixes.push(resolve_affix(a, data));
     }
+    // Uniques roll 4 affixes; planners sometimes keep extra ones the item
+    // cannot have (`+4 to Ice Armor` on Raiment of the Infinite).
+    let gear = !matches!(slot, Slot::Seal | Slot::Charm);
+    if gear && matches!(rarity, Rarity::Unique | Rarity::Mythic) {
+        affixes.truncate(UNIQUE_AFFIXES);
+    }
+    // Gems grant a different bonus in weapons, armor and jewelry.
+    let socket_kind = match slot {
+        Slot::MainHand | Slot::OffHand | Slot::TwoHand | Slot::Ranged => 0,
+        Slot::Amulet | Slot::Ring1 | Slot::Ring2 => 2,
+        _ => 1,
+    };
+    let socket_ids: Vec<String> = raw.sockets.iter().flatten().cloned().collect();
     aspects.extend(raw.aspects.iter().map(|a| {
         let info = data.aspect(a.nid);
         Aspect {
@@ -464,21 +483,32 @@ fn resolve_item(slot: Slot, raw: &RawItem, data: &GameData) -> BuildItem {
             .map(|a| resolve_affix(a, data))
             .collect(),
         aspects,
-        sockets: raw
-            .sockets
+        sockets: socket_ids
             .iter()
-            .flatten()
             .map(|s| {
                 data.rune(s)
                     .map(str::to_string)
+                    .or_else(|| data.gem_effect(s, socket_kind))
+                    .or_else(|| data.gem_name(s))
                     .unwrap_or_else(|| humanize_id(s))
             })
             .collect(),
+        socket_ids,
     }
 }
 
+/// Affixes a unique item rolls, besides its power.
+const UNIQUE_AFFIXES: usize = 4;
+
 fn resolve_affix(a: &RawAffix, data: &GameData) -> Affix {
-    let info = data.affix(a.nid);
+    let fallback;
+    let info = match data.affix(a.nid) {
+        Some(info) => Some(info),
+        None => {
+            fallback = data.affix_from_text(a.nid);
+            fallback.as_ref()
+        }
+    };
     Affix {
         id: a.nid,
         description: info.map(|i| i.description.clone()),

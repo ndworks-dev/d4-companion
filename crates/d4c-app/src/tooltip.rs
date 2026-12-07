@@ -90,6 +90,8 @@ pub enum Mark {
     /// Aspect or unique power.
     Power,
     Socket,
+    /// A socket with its gem or rune, drawn with the game image (falls back to [`Mark::Socket`]).
+    Icon(u64),
     /// Wanted by the build, with its priority.
     Priority(usize),
     Cross,
@@ -444,6 +446,18 @@ impl Tip {
     fn paint_mark(&self, painter: &egui::Painter, cell: Rect, mark: Mark, tone: Tone) {
         let center = cell.center();
         let em = self.em;
+        let mark = match mark {
+            Mark::Icon(id) => match icons::icon(id) {
+                Some(t) => {
+                    let rect = Rect::from_center_size(center, cell.size() * 1.15);
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    painter.image(t.id(), rect, uv, Color32::WHITE);
+                    return;
+                }
+                None => Mark::Socket,
+            },
+            other => other,
+        };
         // Cells of the game's bullet sprite (11 x 2).
         let sprite_cell = match mark {
             Mark::Bullet => Some((1, 0)),
@@ -501,7 +515,7 @@ impl Tip {
             Mark::Partial => {
                 painter.line_segment([center - vec2(0.25 * em, 0.0), center + vec2(0.25 * em, 0.0)], s);
             }
-            Mark::Socket => {
+            Mark::Socket | Mark::Icon(_) => {
                 painter.circle_filled(center, 0.4 * em, Color32::BLACK);
                 painter.circle_stroke(center, 0.4 * em, Stroke::new(1.2, RANGE));
             }

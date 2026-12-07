@@ -259,6 +259,7 @@ fn resolve_items(gear: &RawGear, data: &GameData) -> Vec<BuildItem> {
             tempered: Vec::new(),
             aspects: Vec::new(),
             sockets: raw.sockets.clone(),
+            socket_ids: Vec::new(),
         };
         if rarity == Rarity::Legendary {
             item.aspects.push(aspect(name, data));
@@ -287,6 +288,7 @@ fn resolve_items(gear: &RawGear, data: &GameData) -> Vec<BuildItem> {
                     tempered: Vec::new(),
                     aspects: Vec::new(),
                     sockets: Vec::new(),
+                    socket_ids: Vec::new(),
                 });
                 items.last_mut().unwrap()
             }

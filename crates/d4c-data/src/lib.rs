@@ -89,6 +89,9 @@ pub struct MercenaryInfo {
     pub tree: Option<String>,
 }
 
+/// What a gem grants in one kind of socket: (kind, [(attribute, param, value)]).
+type GemEffect = (u64, Vec<(i64, Option<i64>, f64)>);
+
 #[derive(Default)]
 pub struct GameData {
     pub maxroll_version: String,
@@ -105,6 +108,11 @@ pub struct GameData {
     mercenaries: HashMap<String, MercenaryInfo>,
     skill_rewards: HashMap<String, SkillReward>,
     item_images: HashMap<String, u64>,
+    /// Maxroll's internal affix names, for affixes the affix list lacks (seals).
+    affix_names: HashMap<u64, String>,
+    attribute_names: HashMap<i64, String>,
+    /// What a gem grants per socket kind: (kind, [(attribute, param, value)]).
+    gem_effects: HashMap<String, Vec<GemEffect>>,
     power_icons: HashMap<String, u64>,
     mod_icons: HashMap<(String, u64), u64>,
     text: Option<text::GameText>,
@@ -186,6 +194,46 @@ impl GameData {
     /// Unique power by its affix sno (planners list it among the explicits).
     pub fn unique_power(&self, sno: u64) -> Option<&UniqueInfo> {
         self.uniques_by_sno.get(&sno)
+    }
+
+    /// An affix missing from the affix list (seal affixes), from the game text.
+    pub fn affix_from_text(&self, sno: u64) -> Option<AffixInfo> {
+        let name = self.affix_names.get(&sno)?;
+        let template = self.text()?.affix_template(name)?;
+        Some(AffixInfo {
+            id_name: name.clone(),
+            description: template.text,
+            percent: template.percent,
+        })
+    }
+
+    /// A gem's display name (`Gem_Topaz_07` -> `Royal Topaz`).
+    pub fn gem_name(&self, socket_id: &str) -> Option<String> {
+        self.text()?.item_name(socket_id)
+    }
+
+    /// What a socketed gem grants, as the game writes it (`+90 Intelligence`).
+    /// `kind`: 0 weapon, 1 armor, 2 jewelry.
+    pub fn gem_effect(&self, socket_id: &str, kind: u64) -> Option<String> {
+        let (_, attributes) = self
+            .gem_effects
+            .get(socket_id)?
+            .iter()
+            .find(|(k, _)| *k == kind)?;
+        let text = self.text()?;
+        let lines: Vec<String> = attributes
+            .iter()
+            .map(|&(id, param, value)| {
+                let template = text.attribute_template(self.attribute_names.get(&id)?)?;
+                let value = if template.percent { value * 100.0 } else { value };
+                let mut line = template.text.replacen('#', &format_number(value), 1);
+                if line.contains("{VALUE1}") {
+                    line = line.replace("{VALUE1}", element_name(param?)?);
+                }
+                Some(line)
+            })
+            .collect::<Option<_>>()?;
+        (!lines.is_empty()).then(|| lines.join(", "))
     }
 
     /// Rune name from a planner socket id like `Rune_Condition_Summons`.
@@ -500,10 +548,43 @@ impl GameData {
             }
         }
 
+        if let Some(affixes) = root["affixes"].as_object() {
+            for (name, affix) in affixes {
+                if let Some(id) = affix["id"].as_u64() {
+                    self.affix_names.insert(id, name.clone());
+                }
+            }
+        }
+        if let Some(attributes) = root["attributes"].as_object() {
+            for (id, attribute) in attributes {
+                if let (Ok(id), Some(name)) = (id.parse(), attribute["name"].as_str()) {
+                    self.attribute_names.insert(id, name.to_string());
+                }
+            }
+        }
+
         if let Some(items) = root["items"].as_object() {
             for (id, item) in items {
                 if let Some(image) = item["image"].as_u64().filter(|&i| i != 0) {
                     self.item_images.insert(id.clone(), image);
+                }
+                if item["type"] == "Gem" {
+                    let effects = item["socketedEffects"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| {
+                            let attributes = e["attributes"]
+                                .as_array()?
+                                .iter()
+                                .filter_map(|a| {
+                                    Some((a["id"].as_i64()?, a["param"].as_i64(), a["value"].as_f64()?))
+                                })
+                                .collect();
+                            Some((e["type"].as_u64()?, attributes))
+                        })
+                        .collect();
+                    self.gem_effects.insert(id.clone(), effects);
                 }
             }
         }
@@ -601,4 +682,28 @@ fn fetch_cached(
         }
         Err(err) => Err(err.context(format!("downloading {url}"))),
     }
+}
+
+/// Element of a damage-type parameter (`Resistance` attributes).
+fn element_name(param: i64) -> Option<&'static str> {
+    ["Physical", "Fire", "Lightning", "Cold", "Poison", "Shadow"]
+        .get(usize::try_from(param).ok()?)
+        .copied()
+}
+
+/// `1750` -> `1,750`, `22.5` -> `22.5`.
+fn format_number(v: f64) -> String {
+    let rounded = (v * 10.0).round() / 10.0;
+    if rounded.fract() != 0.0 {
+        return format!("{rounded:.1}");
+    }
+    let digits = (rounded.abs() as i64).to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if rounded < 0.0 { format!("-{out}") } else { out }
 }

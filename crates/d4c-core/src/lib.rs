@@ -101,7 +101,11 @@ pub struct BuildItem {
     pub affixes: Vec<Affix>,
     pub tempered: Vec<Affix>,
     pub aspects: Vec<Aspect>,
+    /// What each socket holds, as shown (`+90 Intelligence`, a rune name).
     pub sockets: Vec<String>,
+    /// The planner's id of what each socket holds (`Gem_Topaz_07`), for icons.
+    #[serde(default)]
+    pub socket_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

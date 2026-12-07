@@ -20,7 +20,8 @@ const RED_LIT: Color32 = Color32::from_rgb(0xD8, 0x2E, 0x2E);
 pub struct ViewState {
     pub skill_step: usize,
     paragon_step: Option<usize>,
-    selected_item: Option<Slot>,
+    /// Index into the profile's items (charms share a slot).
+    selected_item: Option<usize>,
     skill_camera: Camera,
     paragon_camera: Camera,
     mercenary_camera: Camera,
@@ -103,9 +104,12 @@ impl View {
 fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Option<u64>, tint: Color32) -> bool {
     match icon.and_then(icons::icon) {
         Some(texture) => {
+            // Fit inside `rect` keeping the image's proportions (no stretching).
+            let size = texture.size_vec2();
+            let scale = (rect.width() / size.x).min(rect.height() / size.y);
             painter.image(
                 texture.id(),
-                rect,
+                Rect::from_center_size(rect.center(), size * scale),
                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                 tint,
             );
@@ -226,6 +230,8 @@ fn item_titles(item: &BuildItem) -> Vec<(String, Color32)> {
 }
 
 const THUMB: Vec2 = vec2(46.0, 66.0);
+/// Seal and charm icons are square: a tall thumbnail would stretch them.
+const TALISMAN_THUMB: Vec2 = vec2(50.0, 50.0);
 /// The equipment list reads best as two close columns, like the game.
 const EQUIPMENT_WIDTH: f32 = 820.0;
 
@@ -258,9 +264,11 @@ fn item_entry(
     data: &GameData,
     mirror: bool,
     selected: bool,
+    thumb_size: Vec2,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, THUMB.y + 12.0), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, thumb_size.y + 12.0), Sense::click());
     let painter = ui.painter_at(rect);
     let fill = if selected {
         theme::PANEL_HOVER
@@ -282,11 +290,11 @@ fn item_entry(
     );
     let thumb = if mirror {
         Rect::from_min_size(
-            pos2(rect.right() - 6.0 - THUMB.x, rect.top() + 6.0),
-            THUMB,
+            pos2(rect.right() - 6.0 - thumb_size.x, rect.top() + 6.0),
+            thumb_size,
         )
     } else {
-        Rect::from_min_size(rect.min + vec2(6.0, 6.0), THUMB)
+        Rect::from_min_size(rect.min + vec2(6.0, 6.0), thumb_size)
     };
     item_thumbnail(&painter, thumb, item, data);
 
@@ -339,11 +347,12 @@ pub fn items(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut 
         .filter(|i| !left_slots.contains(&i.slot) && !right_slots.contains(&i.slot))
         .collect();
 
-    if state
-        .selected_item
-        .is_none_or(|s| !profile.items.iter().any(|i| i.slot == s))
-    {
-        state.selected_item = profile.items.first().map(|i| i.slot);
+    // Debug builds accept `D4C_ITEM=<index>` to open on an item (screenshots).
+    if state.selected_item.is_none() && cfg!(debug_assertions) {
+        state.selected_item = std::env::var("D4C_ITEM").ok().and_then(|i| i.parse().ok());
+    }
+    if state.selected_item.is_none_or(|i| i >= profile.items.len()) {
+        state.selected_item = (!profile.items.is_empty()).then_some(0);
     }
 
     // Equipment, then the selected item right next to it (no gap between them).
@@ -356,18 +365,16 @@ pub fn items(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut 
             ui.set_width(equipment_width);
             egui::ScrollArea::vertical()
                 .id_salt("equipment")
-                .show(ui, |ui| equipment(ui, &left, &right, &talismans, data, state));
+                .show(ui, |ui| {
+                    equipment(ui, &profile.items, &left, &right, &talismans, data, state)
+                });
         });
         ui.vertical(|ui| {
             ui.set_width(detail_width);
             egui::ScrollArea::vertical()
                 .id_salt("item_detail")
                 .show(ui, |ui| {
-                    // Talismans are keyed by slot too; pick the first with that slot.
-                    if let Some(item) = state
-                        .selected_item
-                        .and_then(|s| profile.items.iter().find(|i| i.slot == s))
-                    {
+                    if let Some(item) = state.selected_item.and_then(|i| profile.items.get(i)) {
                         item_details(ui, item, data);
                     }
                 });
@@ -381,25 +388,27 @@ const DETAIL_MAX: f32 = 440.0;
 
 fn equipment(
     ui: &mut egui::Ui,
+    items: &[BuildItem],
     left: &[&BuildItem],
     right: &[&BuildItem],
     talismans: &[&BuildItem],
     data: &GameData,
     state: &mut ViewState,
 ) {
+    let index = |item: &BuildItem| items.iter().position(|i| std::ptr::eq(i, item));
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.columns(2, |cols| {
             for item in left {
-                let on = state.selected_item == Some(item.slot);
-                if item_entry(&mut cols[0], item, data, false, on).clicked() {
-                    state.selected_item = Some(item.slot);
+                let on = state.selected_item == index(item);
+                if item_entry(&mut cols[0], item, data, false, on, THUMB).clicked() {
+                    state.selected_item = index(item);
                 }
             }
             for item in right {
-                let on = state.selected_item == Some(item.slot);
-                if item_entry(&mut cols[1], item, data, true, on).clicked() {
-                    state.selected_item = Some(item.slot);
+                let on = state.selected_item == index(item);
+                if item_entry(&mut cols[1], item, data, true, on, THUMB).clicked() {
+                    state.selected_item = index(item);
                 }
             }
         });
@@ -413,11 +422,9 @@ fn equipment(
             ui.columns(2, |cols| {
                 for (i, item) in talismans.iter().enumerate() {
                     let col = &mut cols[i % 2];
-                    // Charms share a slot; the detail panel shows the first one.
-                    let on = state.selected_item == Some(item.slot)
-                        && talismans.iter().position(|t| t.slot == item.slot) == Some(i);
-                    if item_entry(col, item, data, false, on).clicked() {
-                        state.selected_item = Some(item.slot);
+                    let on = state.selected_item == index(item);
+                    if item_entry(col, item, data, false, on, TALISMAN_THUMB).clicked() {
+                        state.selected_item = index(item);
                     }
                 }
             });
@@ -503,8 +510,10 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
             };
             tip.line(ui, Mark::Power, Tone::Power, &text, &[]);
         }
-        for socket in &item.sockets {
-            tip.line(ui, Mark::Socket, Tone::Normal, socket, &[]);
+        for (i, socket) in item.sockets.iter().enumerate() {
+            let image = item.socket_ids.get(i).and_then(|id| data.item_image(id));
+            let mark = image.map_or(Mark::Socket, Mark::Icon);
+            tip.line(ui, mark, Tone::Normal, socket, &[]);
         }
     });
 }
