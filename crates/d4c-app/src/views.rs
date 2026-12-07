@@ -460,6 +460,7 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
             &item_subtitle(item),
             &stats,
             data.item_image(&item.game_id),
+            item.affixes.iter().filter(|a| a.greater).count(),
         );
         tip.separator(ui);
 

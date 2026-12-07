@@ -1,4 +1,4 @@
-//! Global hotkey -> screenshot -> OCR of the hovered tooltip -> comparison
+﻿//! Global hotkey -> screenshot -> OCR of the hovered tooltip -> comparison
 //! with the build, shown in a small always-on-top overlay next to the tooltip.
 
 use std::sync::mpsc::{Receiver, channel};
@@ -11,7 +11,6 @@ use d4c_data::GameData;
 use eframe::egui::{self, Color32};
 
 use crate::tooltip::{self, Mark, Tip, Tone};
-use crate::theme;
 
 const OVERLAY_SECONDS: u64 = 10;
 /// Overlay width when the game tooltip's is unknown; otherwise it matches it.
@@ -148,7 +147,7 @@ impl Scanner {
         let y = (ty / ppp).min(screen_h - height - 8.0).max(0.0);
 
         let builder = egui::ViewportBuilder::default()
-            .with_title("D4 Companion — item")
+            .with_title("D4 Companion â€” item")
             .with_decorations(false)
             .with_always_on_top()
             .with_mouse_passthrough(true)
@@ -271,7 +270,8 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>,
             .map(|ip| (format!("{ip} Item Power"), Color32::from_rgb(0xE3, 0xE0, 0xD9)))
             .into_iter()
             .collect();
-        tip.header(ui, name, &e.item.type_line, &stats, image);
+        let greater = e.item.affixes.iter().filter(|a| a.greater).count();
+        tip.header(ui, name, &e.item.type_line, &stats, image, greater);
         tip.separator(ui);
 
         if let Some(dps) = e.item.dps {
@@ -300,9 +300,15 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>,
             if let (Some(p), false) = (m.priority, m.ideal) {
                 tags.push((format!("#{p}"), tooltip::PARTIAL));
             }
-            if m.scanned.greater {
-                tags.push(("greater".to_string(), theme::GREATER));
-            }
+            // Greater affixes keep the game's star; the priority moves to a tag.
+            let mark = match mark {
+                _ if !m.scanned.greater => mark,
+                Mark::Priority(p) => {
+                    tags.push((format!("#{p}"), tooltip::GOOD));
+                    Mark::Greater
+                }
+                _ => Mark::Greater,
+            };
             tip.line(ui, mark, tone, &m.scanned.text, &tags);
         }
         // An item has one power (aspect or unique); later blocks are lore text.

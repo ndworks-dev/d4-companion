@@ -233,27 +233,36 @@ fn reread(ocr: &Ocr, screen: &RgbaImage, found: Tooltip) -> Result<Tooltip> {
 /// Prefix added to tooltip lines whose bullet is the greater-affix icon.
 pub const GREATER_MARK: &str = "\u{2605} ";
 
-/// Greater affixes use an orange star instead of the gray bullet. Looks for
-/// saturated orange pixels in the bullet area just left of the line text.
+/// Greater affixes have a warm icon (a salmon burst; an orange star in older
+/// seasons) where other affixes have a gray diamond, a blue square or an
+/// anvil. Looks at the bullet column and the start of the line, counting
+/// salmon pixels only: values can be orange too (`+182` on upgraded affixes).
 fn is_greater_bullet(screen: &RgbaImage, rect: &Rect, scale: f32) -> bool {
     let x0 = (rect.x - 30.0 * scale).max(0.0) as u32;
-    let x1 = ((rect.x + 75.0 * scale) as u32).min(screen.width());
+    // OCR sometimes takes the icon for a character, so look a little into the line too.
+    let x1 = ((rect.x + 22.0 * scale) as u32).min(screen.width());
     let y0 = rect.y.max(0.0) as u32;
     let y1 = ((rect.y + rect.h) as u32).min(screen.height());
-    let mut orange = 0u32;
+    let mut warm = 0u32;
     for y in y0..y1 {
         for x in x0..x1 {
             let [r, g, b, _] = screen.get_pixel(x, y).0;
-            let (r, g, b) = (r as i32, g as i32, b as i32);
-            if r > 200 && (90..=175).contains(&g) && b < 90 {
-                orange += 1;
+            if is_warm(r, g, b) {
+                warm += 1;
             }
         }
     }
     if std::env::var_os("D4C_DEBUG_BULLETS").is_some() {
-        eprintln!("bullet x{x0}-{x1} y{y0}-{y1}: {orange} orange px");
+        eprintln!("bullet x{x0}-{x1} y{y0}-{y1}: {warm} warm px");
     }
-    orange as f32 >= 25.0 * scale * scale
+    warm as f32 >= 12.0 * scale * scale
+}
+
+/// The salmon of the burst: red well above blue, but with some blue (orange
+/// value text has almost none).
+fn is_warm(r: u8, g: u8, b: u8) -> bool {
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    r > 170 && r - b >= 45 && b >= 60 && g >= b - 10
 }
 
 /// Grayscale from the brightest channel (so blue/green/orange text becomes

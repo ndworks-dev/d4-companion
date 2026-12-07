@@ -203,6 +203,7 @@ impl Tip {
         type_line: &str,
         stats: &[(String, Color32)],
         image: Option<u64>,
+        greater: usize,
     ) {
         let em = self.em;
         let width = ui.available_width();
@@ -220,7 +221,8 @@ impl Tip {
                 ui.spacing_mut().item_spacing.y = 0.05 * em;
                 let mut job = LayoutJob::default();
                 job.append(
-                    name,
+                    // The game writes names in capitals (Exocet's lowercase is odd: "m").
+                    &name.to_uppercase(),
                     0.0,
                     egui::TextFormat {
                         font_id: self.font(D4_TITLE, 1.2),
@@ -230,7 +232,33 @@ impl Tip {
                     },
                 );
                 job.wrap.max_width = text_width;
-                ui.add(egui::Label::new(job).wrap());
+                let galley = ui.painter().layout_job(job);
+                let last_row = galley.rows.last().map(|r| r.rect());
+                let response = ui.add(egui::Label::new(galley));
+                // The game puts one greater-affix burst after the name per GA.
+                if greater > 0 {
+                    let size = 0.9 * em;
+                    let step = size + 0.15 * em;
+                    let icons_w = greater as f32 * step;
+                    let start = match last_row {
+                        Some(row) if row.right() + 0.3 * em + icons_w <= text_width => pos2(
+                            response.rect.left() + row.right() + 0.3 * em,
+                            response.rect.top() + row.center().y - size / 2.0,
+                        ),
+                        _ => {
+                            let (slot, _) =
+                                ui.allocate_exact_size(vec2(icons_w, size), Sense::hover());
+                            slot.min
+                        }
+                    };
+                    for i in 0..greater {
+                        let cell = Rect::from_min_size(
+                            start + vec2(i as f32 * step, 0.0),
+                            vec2(size, size),
+                        );
+                        self.paint_mark(ui.painter(), cell, Mark::Greater, Tone::Normal);
+                    }
+                }
                 if !type_line.is_empty() {
                     ui.label(
                         egui::RichText::new(type_line)
@@ -419,6 +447,7 @@ impl Tip {
         // Cells of the game's bullet sprite (11 x 2).
         let sprite_cell = match mark {
             Mark::Bullet => Some((1, 0)),
+            // The burst the game puts on greater affixes.
             Mark::Greater => Some((1, 1)),
             Mark::Tempered => Some((2, 1)),
             Mark::Power => Some(match self.kind {

@@ -86,7 +86,7 @@ impl ScannedItem {
             .iter()
             .map(|l| {
                 let l = l.as_ref().trim();
-                l.strip_prefix(GREATER_MARK.trim_end()).unwrap_or(l).trim()
+                strip_bullet_noise(l.strip_prefix(GREATER_MARK.trim_end()).unwrap_or(l).trim())
             })
             .collect();
         let mut item = ScannedItem::default();
@@ -107,9 +107,22 @@ impl ScannedItem {
                     .copied()
                     .collect();
                 name.reverse();
-                item.name = name.join(" ");
+                // The greater-affix icons after the name read as `* *`.
+                item.name = name
+                    .iter()
+                    .flat_map(|l| l.split_whitespace())
+                    .filter(|w| w.chars().any(char::is_alphanumeric))
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 item.type_line = lines[i].to_string();
-                i + 1
+                // Long type lines wrap: `Ancestral Unique Chest` + `Armor`.
+                match lines.get(i + 1) {
+                    Some(next) if is_type_continuation(next) => {
+                        item.type_line = format!("{} {next}", item.type_line);
+                        i + 2
+                    }
+                    _ => i + 1,
+                }
             }
             None => 0,
         };
@@ -187,6 +200,32 @@ impl ScannedItem {
     /// Build slots this item could go into.
     pub fn slots(&self) -> Vec<Slot> {
         slots_for_type(&self.type_line)
+    }
+}
+
+/// The second line of a wrapped type line: one or two plain words.
+fn is_type_continuation(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    (1..=2).contains(&words.len())
+        && words
+            .iter()
+            .all(|w| w.chars().all(|c| c.is_ascii_alphabetic() || c == '-'))
+        && !line.eq_ignore_ascii_case("equipped")
+}
+
+/// OCR sometimes reads an affix's bullet icon as a short token in front of it:
+/// `e: +182 Intelligence`.
+fn strip_bullet_noise(line: &str) -> &str {
+    match line.split_once(' ') {
+        Some((first, rest))
+            if first.chars().count() <= 2
+                && !first.chars().any(|c| c.is_ascii_digit())
+                && !matches!(first, "+" | "-" | "x" | "X")
+                && starts_affix(rest.trim_start()) =>
+        {
+            rest.trim_start()
+        }
+        _ => line,
     }
 }
 
@@ -524,9 +563,15 @@ pub fn evaluate(item: ScannedItem, profile: &Profile) -> Evaluation {
                 let n = n.to_ascii_lowercase();
                 !n.is_empty()
                     && (scanned_name.contains(&n)
-                        || keys_match(&affix_key(&n), &affix_key(&scanned_name)))
+                        || keys_match(&affix_key(&n), &affix_key(&scanned_name))
+                        || name_contains(&scanned_name, &n))
             })
     }) {
+        // Same item: show its real name, not the OCR's (`Raittient` for `Raiment`).
+        let mut item = item;
+        if let Some(name) = &b.name {
+            item.name = name.clone();
+        }
         let mut eval = compare(item, b);
         eval.verdict = Verdict::Keep;
         eval.summary = format!("Único da build ({})", b.slot.label());
@@ -882,6 +927,28 @@ mod tests {
             item.powers,
             ["For each Defensive Skill not on your Action Bar, you deal 21.0% [15.0 - 25.0]% increased damage."]
         );
+    }
+
+    #[test]
+    fn wrapped_type_line_ga_icons_and_bullet_noise() {
+        // As OCR read a Raiment of the Infinite with two greater affixes.
+        let item = ScannedItem::parse(&[
+            "EQUIPPED",
+            "RAIITIENT OF THE",
+            "INFINITE * *",
+            "Ancestral Unique Chest",
+            "Armor",
+            "900 Item Power",
+            "3,506 Armor",
+            "e: +182 Intelligence +[100-121]",
+            "+2,175 Maximum Life",
+            "Teleport pulls Close enemies to you",
+        ]);
+        assert_eq!(item.name, "RAIITIENT OF THE INFINITE");
+        assert_eq!(item.type_line, "Ancestral Unique Chest Armor");
+        assert_eq!(item.affixes[0].text, "+182 Intelligence +[100-121]");
+        assert_eq!(item.affixes.len(), 2);
+        assert_eq!(item.powers, ["Teleport pulls Close enemies to you"]);
     }
 
     #[test]
