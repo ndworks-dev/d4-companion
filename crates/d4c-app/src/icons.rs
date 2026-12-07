@@ -233,8 +233,7 @@ fn load_fonts(tx: &Sender<FontInsert>, ctx: &egui::Context, dir: &Path) {
     };
     for (stem, ext, family) in FONTS {
         let path = dir.join(format!("{stem}.{ext}"));
-        let Ok(bytes) = cached(&path, || download(&client, &media_url(&client, stem, ext)?))
-        else {
+        let Ok(bytes) = cached(&path, || download(&client, &media_url(&client, stem, ext)?)) else {
             continue;
         };
         let font = FontInsert {
@@ -333,7 +332,10 @@ fn base64_decode(text: &str) -> Result<Vec<u8>> {
     };
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0);
-    for c in text.bytes().filter(|&c| c != b'=' && !c.is_ascii_whitespace()) {
+    for c in text
+        .bytes()
+        .filter(|&c| c != b'=' && !c.is_ascii_whitespace())
+    {
         acc = (acc << 6) | value(c).context("invalid base64")?;
         bits += 6;
         if bits >= 8 {

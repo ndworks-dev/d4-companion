@@ -15,7 +15,12 @@ d4c-vision.workspace = true
 global-hotkey.workspace = true
 image = { workspace = true, features = ["webp"] }
 reqwest.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
 
 [[bin]]
 name = "d4-companion"
 path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3"

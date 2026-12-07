@@ -9,8 +9,8 @@ use eframe::egui::{
 
 use crate::icons;
 use crate::icons::FrameKind;
-use crate::tooltip::{Mark, Tip, Tone};
 use crate::theme::{self, BLOOD, GREATER, LINE2, LINE3, MUTED, PANEL, TEXT, TEXT2};
+use crate::tooltip::{Mark, Tip, Tone};
 
 const SECOND_ASPECT: Color32 = Color32::from_rgb(0x4F, 0xC9, 0xA4);
 const RED_LIT: Color32 = Color32::from_rgb(0xD8, 0x2E, 0x2E);
@@ -267,8 +267,7 @@ fn item_entry(
     thumb_size: Vec2,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(width, thumb_size.y + 12.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, thumb_size.y + 12.0), Sense::click());
     let painter = ui.painter_at(rect);
     let fill = if selected {
         theme::PANEL_HOVER
@@ -308,7 +307,9 @@ fn item_entry(
     let mut y = rect.center().y - lines * 9.5;
     for (text, color) in titles {
         let galley = painter.layout_no_wrap(text, FontId::new(15.0, theme::semibold()), color);
-        let pos = align.align_size_within_rect(galley.size(), Rect::from_min_size(pos2(x, y), Vec2::ZERO)).min;
+        let pos = align
+            .align_size_within_rect(galley.size(), Rect::from_min_size(pos2(x, y), Vec2::ZERO))
+            .min;
         painter.galley(pos, galley, color);
         y += 19.0;
     }
@@ -332,7 +333,13 @@ pub fn items(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut 
         Slot::MainHand,
         Slot::TwoHand,
     ];
-    let right_slots = [Slot::Amulet, Slot::Ring1, Slot::Ring2, Slot::OffHand, Slot::Ranged];
+    let right_slots = [
+        Slot::Amulet,
+        Slot::Ring1,
+        Slot::Ring2,
+        Slot::OffHand,
+        Slot::Ranged,
+    ];
     let pick = |slots: &[Slot]| -> Vec<&BuildItem> {
         slots
             .iter()
@@ -485,7 +492,11 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
                 .text
                 .clone()
                 .unwrap_or_else(|| format!("? afixo {}", a.id));
-            let mark = if a.greater { Mark::Greater } else { Mark::Bullet };
+            let mark = if a.greater {
+                Mark::Greater
+            } else {
+                Mark::Bullet
+            };
             let tone = if i < ideal { Tone::Normal } else { Tone::Dim };
             tip.line(ui, mark, tone, &text, &[]);
         }
@@ -615,7 +626,13 @@ pub fn skills(
             ui.label(theme::eyebrow(format!("{total} pontos")));
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for skill in taken.iter().filter(|n| n.kind == SkillNodeKind::Skill) {
-                    node_row(ui, skill, data, 28.0, theme::strong(&skill.name).color(TEXT));
+                    node_row(
+                        ui,
+                        skill,
+                        data,
+                        28.0,
+                        theme::strong(&skill.name).color(TEXT),
+                    );
                     for up in taken
                         .iter()
                         .filter(|m| m.kind == SkillNodeKind::Upgrade && m.power == skill.power)
@@ -730,7 +747,10 @@ fn tree_canvas(
     };
     let edges = data.skill_tree_edges(tree);
     let content = nodes.values().fold(Rect::NOTHING, |r, n| {
-        r.union(Rect::from_center_size(pos2(n.x as f32, n.y as f32 * look.stretch_y), Vec2::ZERO))
+        r.union(Rect::from_center_size(
+            pos2(n.x as f32, n.y as f32 * look.stretch_y),
+            Vec2::ZERO,
+        ))
     });
     let sense = if camera.is_some() {
         Sense::click_and_drag()
@@ -765,7 +785,10 @@ fn tree_canvas(
         let (a, b) = (&nodes[&pair[0]], &nodes[&pair[1]]);
         let on = reached.is_some_and(|r| i < r);
         let stroke = if on {
-            Stroke::new((unit * 0.32).clamp(3.0, 12.0), Color32::from_rgb(0x8E, 0x16, 0x16))
+            Stroke::new(
+                (unit * 0.32).clamp(3.0, 12.0),
+                Color32::from_rgb(0x8E, 0x16, 0x16),
+            )
         } else {
             Stroke::new((unit * 0.25).clamp(2.0, 9.0), Color32::from_gray(48))
         };
@@ -801,7 +824,12 @@ fn tree_canvas(
                 let half = unit * look.hub;
                 let fill = if on { BLOOD } else { Color32::from_gray(38) };
                 painter.add(diamond(pos, half, fill, Stroke::new(2.0, frame)));
-                painter.add(diamond(pos, half * 0.45, Color32::from_gray(14), Stroke::NONE));
+                painter.add(diamond(
+                    pos,
+                    half * 0.45,
+                    Color32::from_gray(14),
+                    Stroke::NONE,
+                ));
             } else {
                 let color = if on { RED_LIT } else { Color32::from_gray(62) };
                 painter.circle_filled(pos, (unit * 0.08).clamp(1.5, 4.0), color);
@@ -809,7 +837,9 @@ fn tree_canvas(
             continue;
         };
         let reward = data.skill_reward(reward_id);
-        let kind = reward.map_or(SkillNodeKind::Other, |r| SkillNodeKind::from_reward_type(r.kind));
+        let kind = reward.map_or(SkillNodeKind::Other, |r| {
+            SkillNodeKind::from_reward_type(r.kind)
+        });
         let icon = data.reward_icon(reward_id);
         let tint = if on {
             Color32::WHITE
@@ -890,9 +920,16 @@ fn lit_path(
         neighbours.entry(e.from).or_default().push(e.to);
         neighbours.entry(e.to).or_default().push(e.from);
     }
-    let is_hub = |id: &u32| nodes.get(id).is_some_and(|n| n.reward_id.is_none() && n.root == 1);
-    let is_junction =
-        |id: &u32| nodes.get(id).is_some_and(|n| n.reward_id.is_none() && n.root != 1);
+    let is_hub = |id: &u32| {
+        nodes
+            .get(id)
+            .is_some_and(|n| n.reward_id.is_none() && n.root == 1)
+    };
+    let is_junction = |id: &u32| {
+        nodes
+            .get(id)
+            .is_some_and(|n| n.reward_id.is_none() && n.root != 1)
+    };
 
     let mut lit: HashSet<u32> = taken.keys().copied().collect();
     // From each node with points, walk through junctions to every node with
@@ -1050,9 +1087,7 @@ pub fn paragon(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mu
                                 .map(|n| n.name.as_str())
                                 .collect();
                             if !notable.is_empty() {
-                                ui.label(
-                                    RichText::new(notable.join(", ")).size(12.0).color(TEXT2),
-                                );
+                                ui.label(RichText::new(notable.join(", ")).size(12.0).color(TEXT2));
                             }
                         });
                     ui.add_space(6.0);
@@ -1124,12 +1159,9 @@ fn paragon_boards_canvas(
         let (x, y) = b.position.unwrap_or((0, -(i as i32)));
         pos2(x as f32, y as f32) * (BOARD + GAP)
     };
-    let content = boards
-        .iter()
-        .enumerate()
-        .fold(Rect::NOTHING, |r, (i, b)| {
-            r.union(Rect::from_min_size(place(i, b), Vec2::splat(BOARD)))
-        });
+    let content = boards.iter().enumerate().fold(Rect::NOTHING, |r, (i, b)| {
+        r.union(Rect::from_min_size(place(i, b), Vec2::splat(BOARD)))
+    });
     if !content.is_positive() {
         hint_text(ui, "Layout do tabuleiro indisponível.");
         return;
@@ -1226,8 +1258,10 @@ fn paragon_boards_canvas(
             None => format!("{n}. {name}"),
         };
         let galley = painter.layout_no_wrap(text, FontId::new(12.5, theme::semibold()), TEXT);
-        let rect = Align2::LEFT_BOTTOM
-            .anchor_size(pos - vec2(0.0, cell * 0.4 + 2.0), galley.size() + vec2(10.0, 4.0));
+        let rect = Align2::LEFT_BOTTOM.anchor_size(
+            pos - vec2(0.0, cell * 0.4 + 2.0),
+            galley.size() + vec2(10.0, 4.0),
+        );
         painter.rect_filled(rect, CornerRadius::same(5), Color32::from_black_alpha(190));
         painter.galley(rect.min + vec2(5.0, 2.0), galley, GREATER);
     }
@@ -1279,7 +1313,12 @@ fn mercenary_card(ui: &mut egui::Ui, role: &str, name: &str) {
         });
 }
 
-pub fn mercenaries(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: Option<&mut ViewState>) {
+pub fn mercenaries(
+    ui: &mut egui::Ui,
+    profile: &Profile,
+    data: &GameData,
+    state: Option<&mut ViewState>,
+) {
     let Some(m) = &profile.mercenary else {
         hint_text(ui, "Este perfil não define mercenários.");
         return;
@@ -1319,4 +1358,3 @@ pub fn mercenaries(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state:
         }
     }
 }
-

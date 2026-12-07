@@ -7,8 +7,8 @@
 //! tooltip is drawn with plain shapes and a system serif.
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Margin, Mesh, Rect, Sense, Shape,
-    Stroke, StrokeKind, TextureHandle, Ui, pos2, text::LayoutJob, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Margin, Mesh, Rect, Sense, Shape, Stroke,
+    StrokeKind, TextureHandle, Ui, pos2, text::LayoutJob, vec2,
 };
 
 use crate::icons::{self, FrameKind, UiAsset};
@@ -339,7 +339,11 @@ impl Tip {
                 );
             }
             None => {
-                painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(0x2C, 0x29, 0x25));
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgb(0x2C, 0x29, 0x25),
+                );
             }
         }
         let mut job = LayoutJob::default();
@@ -396,7 +400,14 @@ impl Tip {
 
     /// One list line: the bullet, then the text colored like the game (value
     /// in white, range in gray, power numbers in blue), shifted by the tone.
-    pub fn line(&self, ui: &mut Ui, mark: Mark, tone: Tone, text: &str, tags: &[(String, Color32)]) {
+    pub fn line(
+        &self,
+        ui: &mut Ui,
+        mark: Mark,
+        tone: Tone,
+        text: &str,
+        tags: &[(String, Color32)],
+    ) {
         let em = self.em;
         let width = ui.available_width();
         let (base, value, range) = match tone {
@@ -513,14 +524,21 @@ impl Tip {
                 painter.line_segment([center + vec2(-d, d), center + vec2(d, -d)], s);
             }
             Mark::Partial => {
-                painter.line_segment([center - vec2(0.25 * em, 0.0), center + vec2(0.25 * em, 0.0)], s);
+                painter.line_segment(
+                    [center - vec2(0.25 * em, 0.0), center + vec2(0.25 * em, 0.0)],
+                    s,
+                );
             }
             Mark::Socket | Mark::Icon(_) => {
                 painter.circle_filled(center, 0.4 * em, Color32::BLACK);
                 painter.circle_stroke(center, 0.4 * em, Stroke::new(1.2, RANGE));
             }
             Mark::Bullet | Mark::Greater | Mark::Tempered | Mark::Power => {
-                let half = if matches!(mark, Mark::Bullet) { 0.15 } else { 0.28 } * em;
+                let half = if matches!(mark, Mark::Bullet) {
+                    0.15
+                } else {
+                    0.28
+                } * em;
                 painter.add(Shape::convex_polygon(
                     vec![
                         center + vec2(0.0, -half),
@@ -586,7 +604,9 @@ fn styled(
     let mut rest = text;
     while let Some(start) = rest.find('[') {
         plain(&mut job, &rest[..start]);
-        let mut end = rest[start..].find(']').map_or(rest.len(), |e| start + e + 1);
+        let mut end = rest[start..]
+            .find(']')
+            .map_or(rest.len(), |e| start + e + 1);
         if rest[end..].starts_with('%') {
             end += 1;
         }
@@ -671,14 +691,26 @@ mod tests {
             color: TEXT,
             ..Default::default()
         };
-        let job = styled("+169 Intelligence +[150 - 180]", base.clone(), WHITE, RANGE, false);
+        let job = styled(
+            "+169 Intelligence +[150 - 180]",
+            base.clone(),
+            WHITE,
+            RANGE,
+            false,
+        );
         let p = parts(&job);
         assert_eq!(p[0], ("+169 ", WHITE));
         // Neighbours with the same format are merged by egui.
         assert_eq!(p[1], ("Intelligence +", TEXT));
         assert_eq!(p[2], ("[150 - 180]", RANGE));
 
-        let job = styled("you deal 21.0%[x] [15.0 - 25.0]% more", base, BLUE, RANGE, true);
+        let job = styled(
+            "you deal 21.0%[x] [15.0 - 25.0]% more",
+            base,
+            BLUE,
+            RANGE,
+            true,
+        );
         let blue: Vec<&str> = parts(&job)
             .into_iter()
             .filter(|(_, c)| *c == BLUE)
@@ -689,9 +721,15 @@ mod tests {
 
     #[test]
     fn frame_kind_from_type_line() {
-        assert!(matches!(kind_of("Ancestral Unique Mace"), FrameKind::Unique));
+        assert!(matches!(
+            kind_of("Ancestral Unique Mace"),
+            FrameKind::Unique
+        ));
         assert!(matches!(kind_of("Mythic Unique Helm"), FrameKind::Mythic));
-        assert!(matches!(kind_of("Ancestral Legendary Ring"), FrameKind::Legendary));
+        assert!(matches!(
+            kind_of("Ancestral Legendary Ring"),
+            FrameKind::Legendary
+        ));
         assert!(matches!(kind_of("Ancestral Rare Sword"), FrameKind::Rare));
         assert!(matches!(kind_of("Boots"), FrameKind::Common));
     }

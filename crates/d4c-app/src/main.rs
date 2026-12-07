@@ -7,14 +7,26 @@ mod icons;
 mod scanner;
 mod theme;
 mod tooltip;
+mod update;
 mod views;
 
 fn main() -> eframe::Result {
+    let result = run();
+    // After an in-app update: start the new version once this one is gone.
+    update::restart_if_requested();
+    result
+}
+
+fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("D4 Companion")
             .with_inner_size([1400.0, 880.0])
-            .with_min_inner_size([1000.0, 640.0]),
+            .with_min_inner_size([1000.0, 640.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .unwrap_or_default(),
+            ),
         ..Default::default()
     };
     eframe::run_native(

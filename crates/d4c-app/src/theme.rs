@@ -57,9 +57,18 @@ pub fn d4(family: &str) -> FontFamily {
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     for (name, bytes) in [
-        ("plex", &include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")[..]),
-        (SEMIBOLD, &include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf")[..]),
-        ("plex-mono", &include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")[..]),
+        (
+            "plex",
+            &include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")[..],
+        ),
+        (
+            SEMIBOLD,
+            &include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf")[..],
+        ),
+        (
+            "plex-mono",
+            &include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")[..],
+        ),
     ] {
         fonts
             .font_data
@@ -79,7 +88,9 @@ pub fn apply(ctx: &egui::Context) {
         .insert(0, "plex-mono".into());
     fonts.families.insert(
         semibold(),
-        std::iter::once(SEMIBOLD.to_string()).chain(fallback.clone()).collect(),
+        std::iter::once(SEMIBOLD.to_string())
+            .chain(fallback.clone())
+            .collect(),
     );
     // Stand-ins for the game fonts, read from the system (not shipped):
     // Palatino is closest, Georgia next, Plex last.
@@ -221,7 +232,12 @@ pub fn muted(text: impl Into<String>) -> RichText {
 /// Page title with its eyebrow, like Flood's page header.
 pub fn page_header(ui: &mut egui::Ui, eyebrow_text: &str, title: &str) {
     ui.label(eyebrow(eyebrow_text));
-    ui.label(RichText::new(title).family(semibold()).size(26.0).color(TEXT));
+    ui.label(
+        RichText::new(title)
+            .family(semibold())
+            .size(26.0)
+            .color(TEXT),
+    );
 }
 
 /// A navigation entry of the sidebar.
@@ -248,7 +264,14 @@ pub fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, active: bool) -> egu
         rect.left_center() + egui::vec2(42.0, 0.0),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::new(14.0, if active { semibold() } else { FontFamily::Proportional }),
+        FontId::new(
+            14.0,
+            if active {
+                semibold()
+            } else {
+                FontFamily::Proportional
+            },
+        ),
         if active { TEXT } else { TEXT2 },
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -273,9 +296,10 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> b
                 }
                 for (i, option) in order {
                     let on = i == *selected;
-                    let text = RichText::new(*option)
-                        .size(13.0)
-                        .color(if on { TEXT } else { TEXT2 });
+                    let text =
+                        RichText::new(*option)
+                            .size(13.0)
+                            .color(if on { TEXT } else { TEXT2 });
                     let button = egui::Button::new(text)
                         .fill(if on { ACCENT_BG } else { Color32::TRANSPARENT })
                         .stroke(if on {

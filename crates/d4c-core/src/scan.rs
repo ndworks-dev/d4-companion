@@ -925,7 +925,9 @@ mod tests {
         assert_eq!(item.affixes.len(), 1);
         assert_eq!(
             item.powers,
-            ["For each Defensive Skill not on your Action Bar, you deal 21.0% [15.0 - 25.0]% increased damage."]
+            [
+                "For each Defensive Skill not on your Action Bar, you deal 21.0% [15.0 - 25.0]% increased damage."
+            ]
         );
     }
 

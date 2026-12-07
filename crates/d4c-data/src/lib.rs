@@ -225,7 +225,11 @@ impl GameData {
             .iter()
             .map(|&(id, param, value)| {
                 let template = text.attribute_template(self.attribute_names.get(&id)?)?;
-                let value = if template.percent { value * 100.0 } else { value };
+                let value = if template.percent {
+                    value * 100.0
+                } else {
+                    value
+                };
                 let mut line = template.text.replacen('#', &format_number(value), 1);
                 if line.contains("{VALUE1}") {
                     line = line.replace("{VALUE1}", element_name(param?)?);
@@ -578,7 +582,11 @@ impl GameData {
                                 .as_array()?
                                 .iter()
                                 .filter_map(|a| {
-                                    Some((a["id"].as_i64()?, a["param"].as_i64(), a["value"].as_f64()?))
+                                    Some((
+                                        a["id"].as_i64()?,
+                                        a["param"].as_i64(),
+                                        a["value"].as_f64()?,
+                                    ))
                                 })
                                 .collect();
                             Some((e["type"].as_u64()?, attributes))
@@ -609,7 +617,11 @@ impl GameData {
                     // Mod icons come as a space-separated string.
                     let icon = m["icons"]
                         .as_str()
-                        .and_then(|s| s.split(' ').filter_map(|i| i.parse().ok()).find(|&i| i != 0))
+                        .and_then(|s| {
+                            s.split(' ')
+                                .filter_map(|i| i.parse().ok())
+                                .find(|&i| i != 0)
+                        })
                         .or_else(|| first_icon(&m["icons"]));
                     if let (Some(id), Some(icon)) = (m["id"].as_u64(), icon) {
                         self.mod_icons.insert((power.clone(), id), icon);
@@ -705,5 +717,9 @@ fn format_number(v: f64) -> String {
         }
         out.push(c);
     }
-    if rounded < 0.0 { format!("-{out}") } else { out }
+    if rounded < 0.0 {
+        format!("-{out}")
+    } else {
+        out
+    }
 }

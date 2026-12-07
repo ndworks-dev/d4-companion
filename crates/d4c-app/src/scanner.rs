@@ -1,4 +1,4 @@
-﻿//! Global hotkey -> screenshot -> OCR of the hovered tooltip -> comparison
+//! Global hotkey -> screenshot -> OCR of the hovered tooltip -> comparison
 //! with the build, shown in a small always-on-top overlay next to the tooltip.
 
 use std::sync::mpsc::{Receiver, channel};
@@ -138,7 +138,9 @@ impl Scanner {
         let e = &result.evaluation;
         let height = match self.overlay_height.get() {
             h if h > 0.0 => h,
-            _ => 150.0 + (e.affixes.len() + e.missing.len() + e.item.powers.len() * 3) as f32 * 22.0,
+            _ => {
+                150.0 + (e.affixes.len() + e.missing.len() + e.item.powers.len() * 3) as f32 * 22.0
+            }
         };
         // Keep it on screen.
         let screen_h = ctx
@@ -172,10 +174,10 @@ impl Scanner {
                 // Fit the window to what was drawn.
                 if (used - self.overlay_height.get()).abs() > 1.0 {
                     self.overlay_height.set(used);
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                        width,
-                        used,
-                    )));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                            width, used,
+                        )));
                 }
             },
         );
@@ -267,7 +269,12 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>,
         let stats: Vec<(String, Color32)> = e
             .item
             .item_power
-            .map(|ip| (format!("{ip} Item Power"), Color32::from_rgb(0xE3, 0xE0, 0xD9)))
+            .map(|ip| {
+                (
+                    format!("{ip} Item Power"),
+                    Color32::from_rgb(0xE3, 0xE0, 0xD9),
+                )
+            })
             .into_iter()
             .collect();
         let greater = e.item.affixes.iter().filter(|a| a.greater).count();

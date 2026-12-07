@@ -6,7 +6,7 @@ use d4c_data::GameData;
 use eframe::egui;
 
 use crate::hotkeys::{self, Action, Hotkeys};
-use crate::{guide, scanner, theme, views};
+use crate::{guide, scanner, theme, update, views};
 
 const KEY_LAST_INPUT: &str = "last_input";
 const KEY_LAST_PROFILE: &str = "last_profile";
@@ -42,6 +42,94 @@ pub struct CompanionApp {
     hotkeys: Hotkeys,
     rebinding: Option<Action>,
     guide: guide::Guide,
+    update: Updater,
+}
+
+/// How often the app looks for a new release while open.
+const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// The in-app updater: checks in the background, installs on request.
+#[derive(Default)]
+struct Updater {
+    latest: Option<update::Release>,
+    last_check: Option<std::time::Instant>,
+    checking: Option<Receiver<Result<update::Release, String>>>,
+    installing: Option<Receiver<Result<std::path::PathBuf, String>>>,
+    /// The last error, shown only when the user asked (a check or an install).
+    error: Option<String>,
+    manual: bool,
+}
+
+impl Updater {
+    fn check(&mut self, ctx: &egui::Context, manual: bool) {
+        if self.checking.is_some() || self.installing.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::latest_release());
+            ctx.request_repaint();
+        });
+        self.checking = Some(rx);
+        self.last_check = Some(std::time::Instant::now());
+        self.manual = manual;
+        if manual {
+            self.error = None;
+        }
+    }
+
+    fn install(&mut self, ctx: &egui::Context) {
+        let Some(release) = self.newer().cloned() else {
+            return;
+        };
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::install(&release));
+            ctx.request_repaint();
+        });
+        self.installing = Some(rx);
+        self.error = None;
+    }
+
+    fn newer(&self) -> Option<&update::Release> {
+        self.latest
+            .as_ref()
+            .filter(|r| update::is_newer(&r.version))
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.checking
+            && let Ok(result) = rx.try_recv()
+        {
+            self.checking = None;
+            match result {
+                Ok(release) => self.latest = Some(release),
+                // Offline or no release yet: say so only when asked.
+                Err(e) if self.manual => self.error = Some(e),
+                Err(_) => {}
+            }
+        }
+        if let Some(rx) = &self.installing
+            && let Ok(result) = rx.try_recv()
+        {
+            self.installing = None;
+            match result {
+                Ok(exe) => {
+                    update::restart_into(exe);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if self
+            .last_check
+            .is_none_or(|t| t.elapsed() >= UPDATE_CHECK_EVERY)
+        {
+            self.check(ctx, false);
+        }
+    }
 }
 
 impl CompanionApp {
@@ -71,7 +159,9 @@ impl CompanionApp {
             }),
             rebinding: None,
             guide: guide::Guide::debug_initial(),
+            update: Updater::default(),
         };
+        update::clean_up();
         if !app.input.trim().is_empty() {
             app.start_import(&cc.egui_ctx);
         }
@@ -145,6 +235,8 @@ impl CompanionApp {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(14.0);
             // Bottom-up: the last line first.
+            self.update_status(ui);
+            ui.add_space(14.0);
             for action in Action::ALL.iter().rev() {
                 ui.horizontal(|ui| {
                     ui.add_space(6.0);
@@ -162,6 +254,77 @@ impl CompanionApp {
                 ui.label(theme::eyebrow("Atalhos"));
             });
         });
+    }
+
+    /// Version, and the update button when a newer release exists. Drawn in
+    /// the sidebar's bottom-up layout, so the lines go bottom first.
+    fn update_status(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let u = &mut self.update;
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(theme::muted(format!("v{}", update::CURRENT)).size(12.0));
+            if u.installing.is_some() {
+                ui.spinner();
+                ui.label(theme::muted("Atualizando…").size(12.0));
+            } else if u.checking.is_some() {
+                ui.spinner();
+            } else if u.newer().is_none() {
+                let check = ui.add(
+                    egui::Label::new(
+                        theme::muted("verificar atualizações")
+                            .size(12.0)
+                            .underline(),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if check
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    u.check(&ctx, true);
+                }
+            }
+        });
+        if let Some(error) = &u.error {
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(egui::RichText::new(error).size(11.0).color(theme::DANGER))
+                        .wrap(),
+                );
+            });
+        } else if u.manual && u.checking.is_none() && u.latest.is_some() && u.newer().is_none() {
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.label(theme::muted("Você está na versão mais recente.").size(11.0));
+            });
+        }
+        if let Some(release) = u.newer().cloned()
+            && u.installing.is_none()
+        {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                let button = egui::Button::new(
+                    egui::RichText::new(format!("Atualizar para v{}", release.version))
+                        .strong()
+                        .color(theme::BG),
+                )
+                .fill(theme::ACCENT)
+                .corner_radius(8.0);
+                if ui
+                    .add(button)
+                    .on_hover_text("Baixa a nova versão, confere o checksum e reinicia o app.")
+                    .clicked()
+                {
+                    u.install(&ctx);
+                }
+                if !release.page.is_empty() {
+                    ui.hyperlink_to(theme::muted("novidades").size(12.0), &release.page);
+                }
+            });
+        }
     }
 
     fn import_bar(&mut self, ui: &mut egui::Ui) {
@@ -187,11 +350,13 @@ impl CompanionApp {
         if busy {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(theme::muted(if d4c_d4builds::is_d4builds_url(&self.input) {
-                    "abrindo o d4builds (leva cerca de 1 minuto)…"
-                } else {
-                    "carregando…"
-                }));
+                ui.label(theme::muted(
+                    if d4c_d4builds::is_d4builds_url(&self.input) {
+                        "abrindo o d4builds (leva cerca de 1 minuto)…"
+                    } else {
+                        "carregando…"
+                    },
+                ));
             });
         }
         if let Some(err) = &self.error {
@@ -348,6 +513,7 @@ impl CompanionApp {
 impl eframe::App for CompanionApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_import();
+        self.update.poll(ctx);
         crate::icons::install_fonts(ctx);
         let profile = self
             .build
@@ -428,9 +594,7 @@ impl eframe::App for CompanionApp {
                 };
                 match self.tab {
                     Tab::Items => views::items(ui, profile, data, &mut self.views),
-                    Tab::Skills => {
-                        views::skills(ui, profile, &build.class, data, &mut self.views)
-                    }
+                    Tab::Skills => views::skills(ui, profile, &build.class, data, &mut self.views),
                     Tab::Paragon => views::paragon(ui, profile, data, &mut self.views),
                     Tab::Mercenaries => {
                         views::mercenaries(ui, profile, data, Some(&mut self.views))

@@ -296,6 +296,9 @@ mod template_tests {
         assert!(!t.percent);
         let t = Template::parse("+[{VALUE2}] {VALUE1} Resistance");
         assert_eq!(t.text, "+# {VALUE1} Resistance");
-        assert_eq!(Template::parse("+{c_number}1{/c} Charm Slot").text, "+1 Charm Slot");
+        assert_eq!(
+            Template::parse("+{c_number}1{/c} Charm Slot").text,
+            "+1 Charm Slot"
+        );
     }
 }
