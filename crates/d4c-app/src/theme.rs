@@ -81,22 +81,28 @@ pub fn apply(ctx: &egui::Context) {
     );
     // Game-like tooltips use a serif. It is read from the system at runtime
     // (not shipped); without it they fall back to Plex.
-    let mut serif_fonts = Vec::new();
-    for (name, file) in [(SERIF, "georgia.ttf"), (SERIF_BOLD, "georgiab.ttf")] {
-        let path = std::env::var_os("WINDIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| "C:\\Windows".into())
-            .join("Fonts")
-            .join(file);
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
-            serif_fonts.push(name);
-        }
-    }
-    for (family, font, plex) in [(SERIF, SERIF, "plex"), (SERIF_BOLD, SERIF_BOLD, SEMIBOLD)] {
-        let first = if serif_fonts.contains(&font) { font } else { plex };
+    // Palatino is closest to the game's text (and has lining figures); Georgia
+    // is the fallback.
+    let fonts_dir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "C:\\Windows".into())
+        .join("Fonts");
+    for (family, files, plex) in [
+        (SERIF, ["pala.ttf", "georgia.ttf"], "plex"),
+        (SERIF_BOLD, ["palab.ttf", "georgiab.ttf"], SEMIBOLD),
+    ] {
+        let found = files
+            .iter()
+            .find_map(|file| std::fs::read(fonts_dir.join(file)).ok());
+        let first = match found {
+            Some(bytes) => {
+                fonts
+                    .font_data
+                    .insert(family.into(), Arc::new(FontData::from_owned(bytes)));
+                family
+            }
+            None => plex,
+        };
         fonts.families.insert(
             FontFamily::Name(family.into()),
             std::iter::once(first.to_string())

@@ -10,10 +10,11 @@ use d4c_core::scan::{self, Evaluation, ScannedItem, Verdict};
 use d4c_data::GameData;
 use eframe::egui::{self, Color32};
 
-use crate::tooltip::{self, Mark};
+use crate::tooltip::{self, Mark, Tone};
 use crate::theme;
 
 const OVERLAY_SECONDS: u64 = 10;
+/// Overlay width when the game tooltip's is unknown; otherwise it matches it.
 const OVERLAY_WIDTH: f32 = 390.0;
 
 pub struct ScanResult {
@@ -119,8 +120,13 @@ impl Scanner {
         };
         let image = build_image(&result.evaluation, profile, data);
         let ppp = ctx.pixels_per_point();
-        let (tx, ty, _, _) = result.tooltip;
-        let width_px = OVERLAY_WIDTH * ppp;
+        let (tx, ty, tw, _) = result.tooltip;
+        let width = if tw > 0.0 {
+            (tw / ppp).clamp(340.0, 520.0)
+        } else {
+            OVERLAY_WIDTH
+        };
+        let width_px = width * ppp;
         // Left of the tooltip (the inventory is on the right side of the screen).
         let x = if tx - width_px - 12.0 > 0.0 {
             tx - width_px - 12.0
@@ -147,7 +153,7 @@ impl Scanner {
             .with_active(false)
             .with_resizable(false)
             .with_position(egui::pos2(x / ppp, y))
-            .with_inner_size([OVERLAY_WIDTH, height]);
+            .with_inner_size([width, height]);
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("scan_overlay"),
             builder,
@@ -164,7 +170,7 @@ impl Scanner {
                 if (used - self.overlay_height.get()).abs() > 1.0 {
                     self.overlay_height.set(used);
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                        OVERLAY_WIDTH,
+                        width,
                         used,
                     )));
                 }
@@ -242,12 +248,12 @@ pub fn verdict_style(v: Verdict) -> (&'static str, Color32) {
     }
 }
 
-/// Verdict banner over a game-like tooltip: each affix marked as wanted by
-/// the build or not, then the build's affixes the item lacks.
+/// Verdict banner over a copy of the game's tooltip, with each affix marked
+/// as wanted by the build or not and the build's affixes the item lacks.
 pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>) {
     let (label, color) = verdict_style(e.verdict);
     tooltip::banner(ui, label, color);
-    ui.add_space(4.0);
+    ui.add_space(3.0);
     let accent = tooltip::rarity_color(&e.item.type_line);
     tooltip::frame(ui, accent, |ui| {
         let name = if e.item.name.is_empty() {
@@ -255,67 +261,69 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>)
         } else {
             e.item.name.as_str()
         };
-        let mut stats = Vec::new();
-        if let Some(ip) = e.item.item_power {
-            stats.push(format!("{ip} Item Power"));
-        }
-        if let Some(dps) = e.item.dps {
-            let delta = e
-                .item
-                .dps_delta
-                .map(|d| {
-                    let sign = if d >= 0.0 { "+" } else { "" };
-                    format!("  ({sign}{})", tooltip::thousands(d))
-                })
-                .unwrap_or_default();
-            stats.push(format!("{} Damage Per Second{delta}", tooltip::thousands(dps)));
-        }
+        let stats: Vec<String> = e
+            .item
+            .item_power
+            .map(|ip| format!("{ip} Item Power"))
+            .into_iter()
+            .collect();
         tooltip::header(ui, name, &e.item.type_line, &stats, accent, image);
         tooltip::separator(ui);
 
-        if let Some(c) = &e.comparison {
-            tooltip::paragraph(ui, c, tooltip::BODY, 14.0);
-            ui.add_space(2.0);
+        if let Some(dps) = e.item.dps {
+            let delta = e.item.dps_delta.map(|d| {
+                let (sign, c) = if d >= 0.0 {
+                    ("+", tooltip::GOOD)
+                } else {
+                    ("", tooltip::BAD)
+                };
+                (format!("({sign}{})", tooltip::thousands(d)), c)
+            });
+            tooltip::headline(
+                ui,
+                &format!("{} Damage Per Second", tooltip::thousands(dps)),
+                delta,
+            );
         }
         for m in &e.affixes {
-            let (mark, mark_color, text_color) = match (m.priority, m.ideal) {
-                (Some(_), true) => (Mark::Check, tooltip::GOOD, tooltip::GOOD),
-                (Some(_), false) => (Mark::Partial, tooltip::PARTIAL, tooltip::PARTIAL),
-                (None, _) if m.tempered => (Mark::Tempered, theme::TEMPERED, theme::TEMPERED),
-                (None, _) => (Mark::Cross, tooltip::DIM, tooltip::DIM),
+            let (mark, tone) = match (m.priority, m.ideal) {
+                (Some(p), true) => (Mark::Priority(p), Tone::Wanted),
+                (Some(_), false) => (Mark::Partial, Tone::Partial),
+                (None, _) if m.tempered => (Mark::Tempered, Tone::Tempered),
+                (None, _) => (Mark::Cross, Tone::Dim),
             };
             let mut tags = Vec::new();
-            if let Some(p) = m.priority {
-                tags.push((format!("#{p}"), tooltip::DIM));
+            if let (Some(p), false) = (m.priority, m.ideal) {
+                tags.push((format!("#{p}"), tooltip::PARTIAL));
             }
             if m.scanned.greater {
                 tags.push(("greater".to_string(), theme::GREATER));
             }
-            tooltip::line(ui, mark, mark_color, &m.scanned.text, text_color, &tags);
+            tooltip::line(ui, mark, tone, &m.scanned.text, &tags);
         }
         // An item has one power (aspect or unique); later blocks are lore text.
+        // The build's aspect shows in the footer summary.
         if let Some(power) = e.item.powers.first() {
-            ui.add_space(2.0);
-            let tags = match &e.aspect_match {
-                Some(_) => vec![("aspecto da build".to_string(), tooltip::GOOD)],
-                None => Vec::new(),
-            };
-            tooltip::line(ui, Mark::Power, tooltip::POWER, power, tooltip::POWER, &tags);
+            tooltip::line(ui, Mark::Power, Tone::Power, power, &[]);
         }
 
         if !e.missing.is_empty() {
             tooltip::separator(ui);
             tooltip::section(ui, "Faltam da build");
             for missing in &e.missing {
-                tooltip::line(ui, Mark::Cross, tooltip::BAD, missing, tooltip::BAD, &[]);
+                tooltip::line(ui, Mark::Cross, Tone::Missing, missing, &[]);
             }
         }
 
         tooltip::separator(ui);
-        tooltip::paragraph(ui, &e.summary, color, 13.5);
-        if let Some(b) = &e.build_item {
-            tooltip::paragraph(ui, &format!("comparado com {b}"), tooltip::DIM, 13.0);
+        let mut footer = vec![(e.summary.clone(), color)];
+        if let Some(c) = &e.comparison {
+            footer.push((c.clone(), tooltip::BODY));
         }
+        if let Some(b) = &e.build_item {
+            footer.push((format!("comparado com {b}"), tooltip::DIM));
+        }
+        tooltip::footer(ui, &footer);
     });
 }
 

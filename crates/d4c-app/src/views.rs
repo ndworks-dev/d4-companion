@@ -8,8 +8,8 @@ use eframe::egui::{
 };
 
 use crate::icons;
-use crate::tooltip::{self, Mark};
-use crate::theme::{self, BLOOD, GREATER, LINE2, LINE3, MUTED, PANEL, TEMPERED, TEXT, TEXT2};
+use crate::tooltip::{self, Mark, Tone};
+use crate::theme::{self, BLOOD, GREATER, LINE2, LINE3, MUTED, PANEL, TEXT, TEXT2};
 
 const SECOND_ASPECT: Color32 = Color32::from_rgb(0x4F, 0xC9, 0xA4);
 const RED_LIT: Color32 = Color32::from_rgb(0xD8, 0x2E, 0x2E);
@@ -471,12 +471,9 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
                 .clone()
                 .unwrap_or_else(|| format!("? afixo {}", a.id));
             let wanted = i < ideal;
-            let (mark, color) = match (a.greater, wanted) {
-                (true, true) => (Mark::Greater, GREATER),
-                (false, true) => (Mark::Bullet, tooltip::BODY),
-                (_, false) => (Mark::Bullet, tooltip::DIM),
-            };
-            tooltip::line(ui, mark, color, &text, color, &[]);
+            let mark = if a.greater { Mark::Greater } else { Mark::Bullet };
+            let tone = if wanted { Tone::Normal } else { Tone::Dim };
+            tooltip::line(ui, mark, tone, &text, &[]);
         }
         if !item.tempered.is_empty() {
             ui.add_space(4.0);
@@ -487,7 +484,7 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
                     .clone()
                     .unwrap_or_else(|| format!("? afixo {}", t.id));
                 let mark = if t.greater { Mark::Greater } else { Mark::Tempered };
-                tooltip::line(ui, mark, TEMPERED, &text, TEMPERED, &[]);
+                tooltip::line(ui, mark, Tone::Tempered, &text, &[]);
             }
         }
         if !item.aspects.is_empty() {
@@ -501,14 +498,14 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
                     Some(desc) => format!("{name}: {desc}"),
                     None => name,
                 };
-                tooltip::line(ui, Mark::Power, tooltip::POWER, &text, tooltip::POWER, &[]);
+                tooltip::line(ui, Mark::Power, Tone::Power, &text, &[]);
             }
         }
         if !item.sockets.is_empty() {
             tooltip::separator(ui);
             tooltip::section(ui, "Engastes");
             for socket in &item.sockets {
-                tooltip::line(ui, Mark::Socket, tooltip::DIM, socket, tooltip::BODY, &[]);
+                tooltip::line(ui, Mark::Socket, Tone::Normal, socket, &[]);
             }
         }
     });

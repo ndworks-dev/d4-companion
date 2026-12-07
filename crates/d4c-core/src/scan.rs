@@ -165,6 +165,11 @@ impl ScannedItem {
                     text,
                 });
             } else {
+                // The power's star bullet is sometimes read as `+`.
+                let text = match text.strip_prefix("+ ") {
+                    Some(rest) if rest.starts_with(char::is_alphabetic) => rest.to_string(),
+                    _ => text,
+                };
                 item.powers.push(text);
             }
         }
@@ -251,7 +256,10 @@ pub fn slots_for_type(type_line: &str) -> Vec<Slot> {
 fn starts_affix(line: &str) -> bool {
     let mut chars = line.chars();
     match chars.next() {
-        Some('+') | Some('-') => true,
+        // `+ For each...` is a power whose star bullet OCR read as `+`.
+        Some('+') | Some('-') => chars
+            .find(|c| *c != ' ')
+            .is_some_and(|c| c.is_ascii_digit() || c == '['),
         Some('x') | Some('X') => chars.next().is_some_and(|c| c.is_ascii_digit()),
         Some(c) => c.is_ascii_digit(),
         None => false,
@@ -752,8 +760,10 @@ fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
                 .any(|m| keys_match(key, &affix_key(&m.scanned.text)))
         })
         .map(|(a, _)| {
-            a.description
+            // With the planner's target value when there is one.
+            a.text
                 .clone()
+                .or_else(|| a.description.clone())
                 .unwrap_or_else(|| format!("afixo {}", a.id))
         })
         .collect();
@@ -856,6 +866,23 @@ mod tests {
         "Properties lost when equipped:",
         "x13% Cold Damage Multiplier",
     ];
+
+    #[test]
+    fn power_star_read_as_plus_is_not_an_affix() {
+        let item = ScannedItem::parse(&[
+            "ORSIVANE",
+            "Ancestral Unique Mace",
+            "900 Item Power",
+            "+169 Intelligence +[150 - 180]",
+            "+ For each Defensive Skill not on your",
+            "Action Bar, you deal 21.0% [15.0 - 25.0]% increased damage.",
+        ]);
+        assert_eq!(item.affixes.len(), 1);
+        assert_eq!(
+            item.powers,
+            ["For each Defensive Skill not on your Action Bar, you deal 21.0% [15.0 - 25.0]% increased damage."]
+        );
+    }
 
     #[test]
     fn parses_rare_tooltip() {
