@@ -148,9 +148,36 @@ pub fn read_tooltip(
     cursor: Option<(f32, f32)>,
 ) -> Result<Option<Tooltip>> {
     let lines = ocr.recognize(screen)?;
-    let Some(found) = find_tooltip(&lines, screen.height(), cursor) else {
+    find_tooltip(&lines, screen.height(), cursor)
+        .map(|found| reread(ocr, screen, found))
+        .transpose()
+}
+
+/// Like [`read_tooltip`], plus the "EQUIPPED" tooltips the game shows next to
+/// the hovered one for comparison.
+pub fn read_tooltip_and_equipped(
+    ocr: &Ocr,
+    screen: &RgbaImage,
+    cursor: Option<(f32, f32)>,
+) -> Result<Option<(Tooltip, Vec<Tooltip>)>> {
+    let lines = ocr.recognize(screen)?;
+    let Some(hovered) = find_tooltip(&lines, screen.height(), cursor) else {
         return Ok(None);
     };
+    let equipped = if hovered.equipped {
+        Vec::new()
+    } else {
+        all_tooltips(&lines, screen.height())
+            .into_iter()
+            .filter(|t| t.equipped)
+            .map(|t| reread(ocr, screen, t))
+            .collect::<Result<_>>()?
+    };
+    Ok(Some((reread(ocr, screen, hovered)?, equipped)))
+}
+
+/// Reads a located tooltip again from an enhanced crop.
+fn reread(ocr: &Ocr, screen: &RgbaImage, found: Tooltip) -> Result<Tooltip> {
     let scale = screen.height() as f32 / 1080.0;
     let pad = 20.0 * scale;
     let x0 = (found.rect.x - pad).max(0.0) as u32;
@@ -158,7 +185,7 @@ pub fn read_tooltip(
     let x1 = ((found.rect.right() + pad) as u32).min(screen.width());
     let y1 = ((found.rect.bottom() + pad) as u32).min(screen.height());
     if x1 <= x0 || y1 <= y0 {
-        return Ok(Some(found));
+        return Ok(found);
     }
     let crop = image::imageops::crop_imm(screen, x0, y0, x1 - x0, y1 - y0).to_image();
     let enhanced = enhance_for_ocr(&crop);
@@ -185,7 +212,7 @@ pub fn read_tooltip(
         .iter()
         .position(|l| !l.text.eq_ignore_ascii_case("equipped"))
         .unwrap_or(0);
-    Ok(Some(Tooltip {
+    Ok(Tooltip {
         lines: rows[start..]
             .iter()
             .zip(&greater[start..])
@@ -200,7 +227,7 @@ pub fn read_tooltip(
             .collect(),
         rect: found.rect,
         equipped: found.equipped,
-    }))
+    })
 }
 
 /// Prefix added to tooltip lines whose bullet is the greater-affix icon.
@@ -350,15 +377,7 @@ pub fn find_tooltip(
     screen_height: u32,
     cursor: Option<(f32, f32)>,
 ) -> Option<Tooltip> {
-    let scale = screen_height as f32 / 1080.0;
-    let mut tooltips: Vec<Tooltip> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.text.to_ascii_lowercase().contains("item power"))
-        .map(|(i, anchor)| tooltip_around(lines, i, anchor, scale))
-        .collect();
-    tooltips
-        .dedup_by(|a, b| (a.rect.x - b.rect.x).abs() < 10.0 && (a.rect.y - b.rect.y).abs() < 10.0);
+    let tooltips = all_tooltips(lines, screen_height);
 
     let distance = |t: &Tooltip| {
         cursor.map_or(0.0, |(cx, _)| {
@@ -379,6 +398,20 @@ pub fn find_tooltip(
             .cloned()
     };
     pick(true).or_else(|| pick(false))
+}
+
+/// Every item tooltip among the OCR lines (one per "Item Power" line).
+fn all_tooltips(lines: &[OcrLine], screen_height: u32) -> Vec<Tooltip> {
+    let scale = screen_height as f32 / 1080.0;
+    let mut tooltips: Vec<Tooltip> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.text.to_ascii_lowercase().contains("item power"))
+        .map(|(i, anchor)| tooltip_around(lines, i, anchor, scale))
+        .collect();
+    tooltips
+        .dedup_by(|a, b| (a.rect.x - b.rect.x).abs() < 10.0 && (a.rect.y - b.rect.y).abs() < 10.0);
+    tooltips
 }
 
 fn tooltip_around(lines: &[OcrLine], anchor_index: usize, anchor: &OcrLine, scale: f32) -> Tooltip {

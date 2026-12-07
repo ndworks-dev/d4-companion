@@ -100,6 +100,11 @@ impl GameText {
         self.string(&format!("Power_{power}"), &format!("Mod{mod_id}_Name"))
     }
 
+    /// Display name of an item, e.g. `Chest_Unique_Sorc_002`.
+    pub fn item_name(&self, item_id: &str) -> Option<String> {
+        self.string(&format!("Item_{item_id}"), "name")
+    }
+
     pub fn paragon_node_name(&self, node: &str) -> Option<String> {
         self.string(&format!("ParagonNode_{node}"), "name")
     }

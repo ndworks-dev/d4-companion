@@ -51,6 +51,9 @@ pub struct SkillTreeNode {
     pub reward_id: Option<String>,
     pub x: f64,
     pub y: f64,
+    /// 1 for the hubs on the tree's trunk, 2 for path junctions, 0 otherwise.
+    pub root: u32,
+    pub required_level: u32,
 }
 
 /// A line between two skill tree nodes, optionally bent through `corners`.
@@ -76,6 +79,8 @@ pub struct SkillReward {
     pub power: String,
     /// Name hash of the upgrade inside the power (upgrades only).
     pub mod_hash: Option<u64>,
+    /// Points the node takes to max.
+    pub ranks: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -99,10 +104,18 @@ pub struct GameData {
     paragon_layouts: HashMap<String, ParagonBoardLayout>,
     mercenaries: HashMap<String, MercenaryInfo>,
     skill_rewards: HashMap<String, SkillReward>,
+    item_images: HashMap<String, u64>,
+    power_icons: HashMap<String, u64>,
+    mod_icons: HashMap<(String, u64), u64>,
     text: Option<text::GameText>,
 }
 
 /// Where downloaded data files are kept: `%LOCALAPPDATA%\d4-companion\data`.
+/// Where a game image (item, skill or upgrade icon) is served, by its id.
+pub fn icon_url(id: u64) -> String {
+    format!("https://assets-ng.maxroll.gg/d4-tools/images/webp/{id}.webp")
+}
+
 pub fn default_cache_dir() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -157,6 +170,17 @@ impl GameData {
     /// Unique item by its item id (e.g. `Helm_Unique_Generic_005`).
     pub fn unique_item(&self, item_id: &str) -> Option<&UniqueInfo> {
         self.uniques_by_item.get(item_id)
+    }
+
+    /// Display name of a unique item. The game's own text wins over the unique
+    /// list, which files some items under another item that shares the same
+    /// power (`Chest_Unique_Sorc_002`, Raiment of the Infinite, is listed as
+    /// the set chest Bucrani's Will).
+    pub fn unique_item_name(&self, item_id: &str) -> Option<String> {
+        let unique = self.unique_item(item_id)?;
+        self.text()
+            .and_then(|t| t.item_name(item_id))
+            .or_else(|| Some(unique.name.clone()))
     }
 
     /// Unique power by its affix sno (planners list it among the explicits).
@@ -240,6 +264,25 @@ impl GameData {
 
     pub fn skill_reward(&self, reward_id: &str) -> Option<&SkillReward> {
         self.skill_rewards.get(reward_id)
+    }
+
+    /// Image id of an item (see [`icon_url`]).
+    pub fn item_image(&self, item_id: &str) -> Option<u64> {
+        self.item_images.get(item_id).copied()
+    }
+
+    /// Icon id of a skill, passive or mercenary power.
+    pub fn power_icon(&self, power: &str) -> Option<u64> {
+        self.power_icons.get(power).copied()
+    }
+
+    /// Icon id of what a skill tree reward grants: the upgrade's own icon, else its power's.
+    pub fn reward_icon(&self, reward_id: &str) -> Option<u64> {
+        let reward = self.skill_reward(reward_id)?;
+        reward
+            .mod_hash
+            .and_then(|m| self.mod_icons.get(&(reward.power.clone(), m)).copied())
+            .or_else(|| self.power_icon(&reward.power))
     }
 
     /// Game text lookups (names of skills, upgrades, paragon nodes).
@@ -390,6 +433,9 @@ impl GameData {
                                 reward_id: n["rewardId"].as_str().map(str::to_string),
                                 x: n["pos"]["x"].as_f64().unwrap_or_default(),
                                 y: n["pos"]["y"].as_f64().unwrap_or_default(),
+                                root: n["root"].as_u64().unwrap_or_default() as u32,
+                                required_level: n["requiredLevel"].as_u64().unwrap_or_default()
+                                    as u32,
                             },
                         ))
                     })
@@ -448,8 +494,49 @@ impl GameData {
                         kind: r["type"].as_u64().unwrap_or_default() as u32,
                         power: power.to_string(),
                         mod_hash: r["mod"].as_u64(),
+                        ranks: r["ranks"].as_u64().unwrap_or(1) as u32,
                     },
                 );
+            }
+        }
+
+        if let Some(items) = root["items"].as_object() {
+            for (id, item) in items {
+                if let Some(image) = item["image"].as_u64().filter(|&i| i != 0) {
+                    self.item_images.insert(id.clone(), image);
+                }
+            }
+        }
+
+        if let Some(skills) = root["skills"].as_object() {
+            // Enchantments have no icon of their own; they use their skill's.
+            let mut enchantments = Vec::new();
+            for (power, skill) in skills {
+                let first_icon = |v: &Value| {
+                    v.as_array()?
+                        .iter()
+                        .filter_map(Value::as_u64)
+                        .find(|&i| i != 0)
+                };
+                if let Some(icon) = first_icon(&skill["icons"]) {
+                    self.power_icons.insert(power.clone(), icon);
+                    if let Some(e) = skill["enchantment"].as_str() {
+                        enchantments.push((e.to_string(), icon));
+                    }
+                }
+                for m in skill["mods"].as_array().into_iter().flatten() {
+                    // Mod icons come as a space-separated string.
+                    let icon = m["icons"]
+                        .as_str()
+                        .and_then(|s| s.split(' ').filter_map(|i| i.parse().ok()).find(|&i| i != 0))
+                        .or_else(|| first_icon(&m["icons"]));
+                    if let (Some(id), Some(icon)) = (m["id"].as_u64(), icon) {
+                        self.mod_icons.insert((power.clone(), id), icon);
+                    }
+                }
+            }
+            for (enchantment, icon) in enchantments {
+                self.power_icons.entry(enchantment).or_insert(icon);
             }
         }
 

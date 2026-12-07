@@ -43,6 +43,9 @@ enum Command {
         /// Mouse position "x,y" when the screenshot was taken (picks the closest tooltip).
         #[arg(long)]
         cursor: Option<String>,
+        /// Compare with the equipped item shown on screen (leveling).
+        #[arg(long)]
+        leveling: bool,
         /// Also print every OCR line.
         #[arg(long)]
         debug: bool,
@@ -76,6 +79,7 @@ fn main() -> Result<()> {
             build,
             profile,
             cursor,
+            leveling,
             debug,
         } => {
             let client = d4c_data::http_client()?;
@@ -89,7 +93,7 @@ fn main() -> Result<()> {
                 let (x, y) = c.split_once(',')?;
                 Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
             });
-            scan_image(&image, &build.profiles[index], cursor, debug)?;
+            scan_image(&image, &build.profiles[index], cursor, leveling, debug)?;
         }
     }
     Ok(())
@@ -99,6 +103,7 @@ fn scan_image(
     path: &std::path::Path,
     profile: &Profile,
     cursor: Option<(f32, f32)>,
+    leveling: bool,
     debug: bool,
 ) -> Result<()> {
     let img = image::open(path)
@@ -117,7 +122,8 @@ fn scan_image(
         }
     }
     let started = std::time::Instant::now();
-    let Some(tooltip) = d4c_vision::read_tooltip(&ocr, &img, cursor)? else {
+    let Some((tooltip, equipped)) = d4c_vision::read_tooltip_and_equipped(&ocr, &img, cursor)?
+    else {
         bail!("nenhum tooltip de item encontrado na imagem");
     };
     println!("Leitura do tooltip (2 passadas) em {:?}", started.elapsed());
@@ -134,9 +140,20 @@ fn scan_image(
     }
 
     let item = ScannedItem::parse(&tooltip.lines);
-    let eval = scan::evaluate(item, profile);
+    let eval = if leveling {
+        let equipped: Vec<ScannedItem> = equipped
+            .iter()
+            .map(|t| ScannedItem::parse(&t.lines))
+            .collect();
+        scan::evaluate_leveling(item, tooltip.equipped, &equipped, profile)
+    } else {
+        scan::evaluate(item, profile)
+    };
     println!("\n{} — {}", eval.item.name, eval.item.type_line);
     println!("Veredito: {:?} — {}", eval.verdict, eval.summary);
+    if let Some(c) = &eval.comparison {
+        println!("Comparação: {c}");
+    }
     for m in &eval.affixes {
         let mark = match (m.priority, m.ideal) {
             (Some(p), true) => format!("OK  #{p}"),

@@ -178,6 +178,10 @@ pub struct ParagonBoard {
     /// Indexes into the board's node grid (row-major, `width` columns).
     pub nodes: Vec<u32>,
     pub width: Option<u32>,
+    /// Grid position on the paragon canvas, in boards (x right, y down), when the
+    /// planner gives one. The start board is at (0, 0).
+    #[serde(default)]
+    pub position: Option<(i32, i32)>,
     /// Notable (rare/legendary/socket) nodes taken on this board, by internal id.
     pub notable_nodes: Vec<Named>,
 }

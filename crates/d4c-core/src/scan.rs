@@ -12,6 +12,12 @@ pub struct ScannedItem {
     /// e.g. `Ancestral Legendary Sword`.
     pub type_line: String,
     pub item_power: Option<u32>,
+    /// Weapons only.
+    #[serde(default)]
+    pub dps: Option<f64>,
+    /// DPS change against the equipped weapon, as shown by the game: `(-388)`.
+    #[serde(default)]
+    pub dps_delta: Option<f64>,
     pub affixes: Vec<ScannedAffix>,
     /// Aspect / unique power / imprinted text.
     pub powers: Vec<String>,
@@ -85,7 +91,10 @@ impl ScannedItem {
             .collect();
         let mut item = ScannedItem::default();
 
-        let type_index = lines.iter().position(|l| is_type_line(l));
+        let type_index = lines
+            .iter()
+            .position(|l| is_type_line(l))
+            .or_else(|| plain_type_line(&lines));
         let body_start = match type_index {
             Some(i) => {
                 // Up to three name lines right above the type line; anything
@@ -114,6 +123,11 @@ impl ScannedItem {
             }
             if lower.contains("item power") {
                 item.item_power = first_number(line).map(|v| v as u32);
+                continue;
+            }
+            if lower.contains("damage per second") {
+                item.dps = first_number(line);
+                item.dps_delta = signed_delta(line);
                 continue;
             }
             if line.is_empty() || SKIP.iter().any(|s| lower.contains(s)) || is_base_armor(line) {
@@ -179,6 +193,17 @@ fn is_type_line(line: &str) -> bool {
             .iter()
             .any(|w| RARITIES.iter().any(|r| w.eq_ignore_ascii_case(r)))
         && !slots_for_type(line).is_empty()
+}
+
+/// Common items show no rarity, only the type (`Wand`): the line right above
+/// the item power.
+fn plain_type_line(lines: &[&str]) -> Option<usize> {
+    let power = lines
+        .iter()
+        .position(|l| l.to_ascii_lowercase().contains("item power"))?;
+    let index = power.checked_sub(1)?;
+    let line = lines[index];
+    (line.split_whitespace().count() <= 3 && !slots_for_type(line).is_empty()).then_some(index)
 }
 
 pub fn slots_for_type(type_line: &str) -> Vec<Slot> {
@@ -291,6 +316,18 @@ fn first_number(text: &str) -> Option<f64> {
         .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
         .collect();
     parse_number(num.trim_end_matches(['.', ',']))
+}
+
+/// Comparison delta in parentheses: `(-388)`, `(+1,942)`.
+fn signed_delta(text: &str) -> Option<f64> {
+    let (_, inner) = text.rsplit_once('(')?;
+    let inner = inner.trim();
+    let sign = match inner.chars().next()? {
+        '+' => 1.0,
+        '-' | '\u{2013}' | '\u{2212}' => -1.0,
+        _ => return None,
+    };
+    first_number(inner).map(|v| v * sign)
 }
 
 fn bracket_range(text: &str) -> Option<(f64, f64)> {
@@ -412,6 +449,10 @@ pub enum Verdict {
     /// Partially matches the build.
     Maybe,
     Discard,
+    /// Leveling mode: better than the equipped item right now.
+    Upgrade,
+    /// Leveling mode: the scanned item is the one being worn.
+    Equipped,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -438,6 +479,9 @@ pub struct Evaluation {
     pub missing: Vec<String>,
     /// The build's aspect for this slot is on the item (legendaries carry its name).
     pub aspect_match: Option<String>,
+    /// Leveling mode: comparison with the equipped item.
+    #[serde(default)]
+    pub comparison: Option<String>,
 }
 
 const IDEAL_LEGENDARY_AFFIXES: usize = 4;
@@ -516,7 +560,156 @@ pub fn evaluate(item: ScannedItem, profile: &Profile) -> Evaluation {
         verdict: Verdict::Discard,
         missing: Vec::new(),
         aspect_match: None,
+        comparison: None,
     })
+}
+
+/// Relative change from which power alone decides an upgrade.
+const CLEAR_GAIN: f64 = 0.15;
+/// Changes smaller than this count as equal power.
+const SIMILAR: f64 = 0.03;
+
+/// Leveling mode: the build's ideal affixes matter less than raw power, so the
+/// item is judged against what is equipped (`equipped` holds the tooltips the
+/// game shows for comparison; `is_equipped` when the scanned item is worn).
+pub fn evaluate_leveling(
+    item: ScannedItem,
+    is_equipped: bool,
+    equipped: &[ScannedItem],
+    profile: &Profile,
+) -> Evaluation {
+    let mut eval = evaluate(item, profile);
+    let slots = eval.item.slots();
+    if slots.is_empty() {
+        return eval;
+    }
+    if is_equipped {
+        eval.verdict = Verdict::Equipped;
+        eval.comparison = Some(describe_power(&eval.item));
+        return eval;
+    }
+    // Pieces the build wants stay worth keeping whatever their power.
+    let wanted = eval.verdict == Verdict::Keep;
+    let settle = |eval: &mut Evaluation, verdict: Verdict, comparison: String| {
+        if !(wanted && matches!(verdict, Verdict::Maybe | Verdict::Discard)) {
+            eval.verdict = verdict;
+        }
+        eval.comparison = Some(comparison);
+    };
+
+    let same_slot: Vec<&ScannedItem> = equipped
+        .iter()
+        .filter(|e| e.slots().iter().any(|s| slots.contains(s)))
+        .collect();
+    let family = weapon_family(&eval.item.type_line);
+    // With two rings (or weapons) the weaker one is the one to replace.
+    let current = same_slot
+        .iter()
+        .filter(|e| weapon_family(&e.type_line) == family)
+        .min_by_key(|e| e.item_power.unwrap_or(u32::MAX));
+
+    let new_dps = eval.item.dps;
+    let old_dps = match (new_dps, eval.item.dps_delta) {
+        (Some(dps), Some(delta)) => Some((dps - delta).max(0.0)),
+        _ => current.and_then(|c| c.dps),
+    };
+    let Some(current) = current else {
+        match (new_dps, old_dps) {
+            // The game's own DPS delta is enough to judge a weapon.
+            (Some(new), Some(old)) if same_slot.is_empty() => {
+                let verdict = power_verdict(change(new, old));
+                settle(&mut eval, verdict, format!("DPS {old:.0} → {new:.0}"));
+            }
+            _ if !same_slot.is_empty() => settle(
+                &mut eval,
+                Verdict::Maybe,
+                "equipado é outro tipo de arma: compare no jogo".into(),
+            ),
+            _ => settle(
+                &mut eval,
+                Verdict::Maybe,
+                "item equipado não aparece na tela para comparar".into(),
+            ),
+        }
+        return eval;
+    };
+
+    let power = match (new_dps, old_dps) {
+        (Some(new), Some(old)) => Some((change(new, old), format!("DPS {old:.0} → {new:.0}"))),
+        _ => match (eval.item.item_power, current.item_power) {
+            (Some(new), Some(old)) => Some((
+                change(f64::from(new), f64::from(old)),
+                format!("Item Power {old} → {new}"),
+            )),
+            _ => None,
+        },
+    };
+    let Some((power_change, power_text)) = power else {
+        settle(
+            &mut eval,
+            Verdict::Maybe,
+            "não consegui ler o poder dos dois itens".into(),
+        );
+        return eval;
+    };
+
+    let old_eval = evaluate((*current).clone(), profile);
+    let useful = |e: &Evaluation| e.affixes.iter().filter(|a| a.priority.is_some()).count();
+    let (new_useful, old_useful) = (useful(&eval), useful(&old_eval));
+    let loses_power = !current.powers.is_empty() && eval.item.powers.is_empty();
+    let mut comparison = format!("{power_text}, afixos úteis {old_useful} → {new_useful}");
+
+    let verdict = if loses_power {
+        comparison.push_str(", perde o poder lendário");
+        if power_change > -SIMILAR {
+            Verdict::Maybe
+        } else {
+            Verdict::Discard
+        }
+    } else if new_useful < old_useful {
+        if power_change >= CLEAR_GAIN {
+            Verdict::Maybe
+        } else {
+            Verdict::Discard
+        }
+    } else if new_useful > old_useful && power_change.abs() <= SIMILAR {
+        Verdict::Upgrade
+    } else if new_useful > old_useful && power_change > -CLEAR_GAIN && power_change < 0.0 {
+        Verdict::Maybe
+    } else {
+        power_verdict(power_change)
+    };
+    settle(&mut eval, verdict, comparison);
+    eval
+}
+
+fn change(new: f64, old: f64) -> f64 {
+    if old <= 0.0 {
+        if new > 0.0 { 1.0 } else { 0.0 }
+    } else {
+        new / old - 1.0
+    }
+}
+
+fn power_verdict(change: f64) -> Verdict {
+    if change > SIMILAR {
+        Verdict::Upgrade
+    } else if change >= -SIMILAR {
+        Verdict::Maybe
+    } else {
+        Verdict::Discard
+    }
+}
+
+fn describe_power(item: &ScannedItem) -> String {
+    let mut parts = Vec::new();
+    if let Some(p) = item.item_power {
+        parts.push(format!("Item Power {p}"));
+    }
+    if let Some(d) = item.dps {
+        parts.push(format!("DPS {d:.0}"));
+    }
+    parts.join(", ")
 }
 
 fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
@@ -613,6 +806,7 @@ fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
         affixes,
         missing,
         aspect_match,
+        comparison: None,
     }
 }
 
@@ -682,6 +876,101 @@ mod tests {
         );
         assert_eq!(item.affixes[1].range, Some((150.0, 180.0)));
         assert_eq!(item.affixes[3].value, Some(30.0));
+    }
+
+    #[test]
+    fn parses_common_tooltip_without_rarity() {
+        let item = ScannedItem::parse(&[
+            "EQUIPPED",
+            "APPRENTICE'S",
+            "WAND",
+            "Wand",
+            "10 Item Power",
+            "22 Damage Per Second",
+            "1-\u{2022} [15 - 231 Damage per Hit",
+            "1.20 Attacks per Second (Very Fast)",
+            "Sell Value: 2",
+            "Durability: 100/100",
+        ]);
+        assert_eq!(item.name, "APPRENTICE'S WAND");
+        assert_eq!(item.type_line, "Wand");
+        assert_eq!(item.item_power, Some(10));
+        assert!(item.affixes.is_empty());
+        assert!(item.slots().contains(&Slot::MainHand));
+    }
+
+    fn empty_profile() -> Profile {
+        Profile {
+            name: String::new(),
+            level: 70,
+            items: Vec::new(),
+            skill_bar: Vec::new(),
+            enchantments: Vec::new(),
+            skill_steps: Vec::new(),
+            paragon_steps: Vec::new(),
+            mercenary: None,
+        }
+    }
+
+    fn gear(kind: &str, power: u32, dps: Option<&str>, extra: &[&str]) -> ScannedItem {
+        let mut lines = vec![
+            "NAME".to_string(),
+            kind.into(),
+            format!("{power} Item Power"),
+        ];
+        lines.extend(dps.map(|d| format!("{d} Damage Per Second")));
+        lines.extend(extra.iter().map(|l| l.to_string()));
+        ScannedItem::parse(&lines)
+    }
+
+    #[test]
+    fn reads_dps_and_delta() {
+        let item = ScannedItem::parse(RARE_SWORD);
+        assert_eq!(item.dps, Some(1942.0));
+        assert_eq!(item.dps_delta, Some(-388.0));
+    }
+
+    #[test]
+    fn leveling_compares_with_equipped() {
+        let p = empty_profile();
+        let verdict =
+            |new: ScannedItem, old: &[ScannedItem]| evaluate_leveling(new, false, old, &p).verdict;
+        let wand = gear("Wand", 10, Some("22"), &[]);
+        let better = gear("Magic Wand", 12, Some("40"), &[]);
+        assert_eq!(
+            verdict(better.clone(), std::slice::from_ref(&wand)),
+            Verdict::Upgrade
+        );
+        assert_eq!(verdict(wand.clone(), &[better]), Verdict::Discard);
+        // Only the game's delta is on screen.
+        assert_eq!(
+            verdict(gear("Magic Wand", 12, Some("40 (+18)"), &[]), &[]),
+            Verdict::Upgrade
+        );
+        // Nothing to compare with.
+        assert_eq!(verdict(wand.clone(), &[]), Verdict::Maybe);
+        // Other weapon type.
+        let staff = gear("Two-Handed Staff", 10, Some("30"), &[]);
+        assert_eq!(verdict(wand.clone(), &[staff]), Verdict::Maybe);
+        // The weaker ring is the one replaced.
+        let rings = [
+            gear("Rare Ring", 50, None, &[]),
+            gear("Ring", 20, None, &[]),
+        ];
+        assert_eq!(
+            verdict(gear("Magic Ring", 30, None, &[]), &rings),
+            Verdict::Upgrade
+        );
+        // Losing a legendary power needs a human decision.
+        let legendary = gear("Legendary Helm", 20, None, &["Your skills hit harder."]);
+        assert_eq!(
+            verdict(gear("Rare Helm", 40, None, &[]), &[legendary]),
+            Verdict::Maybe
+        );
+        assert_eq!(
+            evaluate_leveling(wand, true, &[], &p).verdict,
+            Verdict::Equipped
+        );
     }
 
     #[test]

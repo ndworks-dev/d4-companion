@@ -1,15 +1,18 @@
-//! In-game guide: a click-through, always-on-top window with one page per
-//! paragon board, then skills, then mercenaries. Toggled and paged with
+//! In-game guide: a click-through, always-on-top window with a page for
+//! skills, one per paragon board, then mercenaries. Toggled and paged with
 //! global hotkeys so it works while the game has focus.
 
 use d4c_core::{Profile, SkillNodeKind};
 use d4c_data::GameData;
 use eframe::egui::{self, Color32, RichText};
 
+use crate::app::Tab;
 use crate::views;
 
 const WIDTH: f32 = 430.0;
 const HEIGHT: f32 = 600.0;
+/// The skills page has both the point list and the tree.
+const SKILLS_HEIGHT: f32 = 860.0;
 const DIM: Color32 = Color32::from_gray(150);
 
 #[derive(Default)]
@@ -25,23 +28,47 @@ enum Page<'a> {
 }
 
 fn pages(profile: &Profile) -> Vec<Page<'_>> {
-    let mut pages: Vec<Page> = profile
+    let mut pages = vec![Page::Skills];
+    let boards = profile
         .paragon_steps
         .last()
         .into_iter()
-        .flat_map(|s| s.boards.iter().enumerate())
-        .map(|(i, b)| Page::Board(i, b))
-        .collect();
-    pages.push(Page::Skills);
+        .flat_map(|s| &s.boards);
+    pages.extend(boards.enumerate().map(|(i, b)| Page::Board(i, b)));
     if profile.mercenary.is_some() {
         pages.push(Page::Mercenaries);
     }
     pages
 }
 
+/// Page for an app tab: `current` if it already fits, else the first that does.
+fn page_for_tab(tab: Tab, profile: &Profile, current: usize) -> Option<usize> {
+    let pages = pages(profile);
+    let fits = |p: &Page| {
+        matches!(
+            (tab, p),
+            (Tab::Skills, Page::Skills)
+                | (Tab::Paragon, Page::Board(..))
+                | (Tab::Mercenaries, Page::Mercenaries)
+        )
+    };
+    if pages.get(current).is_some_and(fits) {
+        return Some(current);
+    }
+    pages.iter().position(fits)
+}
+
 impl Guide {
-    pub fn toggle(&mut self) {
+    /// Shows or hides the guide. It opens on the page of the app's current tab;
+    /// tabs without a page keep the last one shown.
+    pub fn toggle(&mut self, tab: Tab, profile: Option<&Profile>) {
         self.visible = !self.visible;
+        if !self.visible {
+            return;
+        }
+        if let Some(page) = profile.and_then(|p| page_for_tab(tab, p, self.page)) {
+            self.page = page;
+        }
     }
 
     pub fn next_page(&mut self) {
@@ -54,6 +81,8 @@ impl Guide {
         ctx: &egui::Context,
         profile: Option<&Profile>,
         data: Option<&GameData>,
+        class_tree: &str,
+        skill_step: usize,
         keys: (&str, &str),
     ) {
         let (Some(profile), Some(data), true) = (profile, data, self.visible) else {
@@ -63,6 +92,10 @@ impl Guide {
         self.page %= pages.len().max(1);
         let page = &pages[self.page];
         let (toggle_key, next_key) = keys;
+        let height = match page {
+            Page::Skills => SKILLS_HEIGHT,
+            _ => HEIGHT,
+        };
 
         let builder = egui::ViewportBuilder::default()
             .with_title("D4 Companion — guia")
@@ -73,7 +106,7 @@ impl Guide {
             .with_active(false)
             .with_resizable(false)
             .with_position(egui::pos2(12.0, 110.0))
-            .with_inner_size([WIDTH, HEIGHT]);
+            .with_inner_size([WIDTH, height]);
         let page_count = pages.len();
         let index = self.page;
         ctx.show_viewport_immediate(
@@ -105,8 +138,8 @@ impl Guide {
                         ui.separator();
                         match page {
                             Page::Board(i, board) => board_page(ui, *i, board, data),
-                            Page::Skills => skills_page(ui, profile),
-                            Page::Mercenaries => views::mercenaries(ui, profile),
+                            Page::Skills => skills_page(ui, profile, skill_step, class_tree, data),
+                            Page::Mercenaries => views::mercenaries(ui, profile, data, None),
                         }
                     });
             },
@@ -145,7 +178,13 @@ fn board_page(ui: &mut egui::Ui, index: usize, board: &d4c_core::ParagonBoard, d
     views::paragon_canvas(ui, board, data);
 }
 
-fn skills_page(ui: &mut egui::Ui, profile: &Profile) {
+fn skills_page(
+    ui: &mut egui::Ui,
+    profile: &Profile,
+    step: usize,
+    class_tree: &str,
+    data: &GameData,
+) {
     ui.label(RichText::new("Skills").size(17.0).strong());
     let bar: Vec<&str> = profile.skill_bar.iter().map(|n| n.name.as_str()).collect();
     ui.label(format!("Barra: {}", bar.join(", ")));
@@ -157,10 +196,11 @@ fn skills_page(ui: &mut egui::Ui, profile: &Profile) {
             .collect();
         ui.label(format!("Encantamentos: {}", ench.join(", ")));
     }
-    let Some(step) = profile.skill_steps.last() else {
+    let Some(step) = profile.skill_steps.get(step).or(profile.skill_steps.last()) else {
         return;
     };
     ui.add_space(6.0);
+    ui.label(RichText::new(format!("Etapa: {}", step.name)).color(DIM));
     let taken: Vec<_> = step.nodes.iter().filter(|n| n.rank > 0).collect();
     for skill in taken.iter().filter(|n| n.kind == SkillNodeKind::Skill) {
         let upgrades: Vec<&str> = taken
@@ -186,6 +226,7 @@ fn skills_page(ui: &mut egui::Ui, profile: &Profile) {
         ui.add_space(4.0);
         ui.label(RichText::new(format!("Passivas: {}", passives.join(", "))).small());
     }
+    views::skill_tree_canvas(ui, class_tree, data, &views::taken_nodes(step));
 }
 
 impl Guide {
@@ -198,5 +239,50 @@ impl Guide {
             visible: page.is_some(),
             page: page.unwrap_or_default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_on_the_tab_page() {
+        let board = || d4c_core::ParagonBoard {
+            board_id: String::new(),
+            name: String::new(),
+            rotation: 0,
+            glyph: None,
+            nodes: Vec::new(),
+            width: None,
+            position: None,
+            notable_nodes: Vec::new(),
+        };
+        let profile = Profile {
+            name: String::new(),
+            level: 70,
+            items: Vec::new(),
+            skill_bar: Vec::new(),
+            enchantments: Vec::new(),
+            skill_steps: Vec::new(),
+            paragon_steps: vec![d4c_core::ParagonStep {
+                name: String::new(),
+                boards: vec![board(), board()],
+            }],
+            mercenary: None,
+        };
+        let mut guide = Guide::default();
+        guide.toggle(Tab::Skills, Some(&profile));
+        assert_eq!((guide.visible, guide.page), (true, 0));
+        // Closing keeps the page; reopening on Paragon goes to the first board.
+        guide.toggle(Tab::Paragon, Some(&profile));
+        assert!(!guide.visible);
+        guide.toggle(Tab::Paragon, Some(&profile));
+        assert_eq!(guide.page, 1);
+        // Other tabs keep the last page.
+        guide.page = 2;
+        guide.visible = false;
+        guide.toggle(Tab::Items, Some(&profile));
+        assert_eq!(guide.page, 2);
     }
 }

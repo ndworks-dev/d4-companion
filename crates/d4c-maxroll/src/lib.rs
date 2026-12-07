@@ -102,13 +102,13 @@ struct RawProfile {
     #[serde(default)]
     items: HashMap<String, u64>,
     #[serde(default)]
-    skill_tree: Option<RawSteps<HashMap<String, u32>>>,
+    skill_tree: Option<RawSteps<RawRanks>>,
     #[serde(default)]
     skill_bar: Vec<Option<String>>,
     #[serde(default)]
     enchants: Vec<Option<String>>,
     #[serde(default)]
-    paragon: Option<RawSteps<Vec<RawBoard>>>,
+    paragon: Option<RawSteps<RawBoards>>,
     #[serde(default)]
     mercenary: Option<RawMercenary>,
 }
@@ -126,18 +126,75 @@ struct RawStep<T> {
     data: T,
 }
 
+/// Node ids and their ranks. Older planners store a map (`{"610": 2}`), newer
+/// ones a list of points in spending order (`[610, 610]`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(from = "RawRanksFormat")]
+struct RawRanks(HashMap<String, u32>);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawRanksFormat {
+    Map(HashMap<String, u32>),
+    Points(Vec<u32>),
+}
+
+impl From<RawRanksFormat> for RawRanks {
+    fn from(format: RawRanksFormat) -> Self {
+        match format {
+            RawRanksFormat::Map(ranks) => Self(ranks),
+            RawRanksFormat::Points(points) => {
+                let mut ranks = HashMap::new();
+                for id in points {
+                    *ranks.entry(id.to_string()).or_default() += 1;
+                }
+                Self(ranks)
+            }
+        }
+    }
+}
+
+/// Paragon boards of a step: a bare list in older planners, or an object with
+/// the list and the node order in newer ones.
+#[derive(Deserialize)]
+#[serde(from = "RawBoardsFormat")]
+struct RawBoards(Vec<RawBoard>);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawBoardsFormat {
+    List(Vec<RawBoard>),
+    Object { boards: Vec<RawBoard> },
+}
+
+impl From<RawBoardsFormat> for RawBoards {
+    fn from(format: RawBoardsFormat) -> Self {
+        match format {
+            RawBoardsFormat::List(boards) | RawBoardsFormat::Object { boards } => Self(boards),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawBoard {
     id: String,
     #[serde(default)]
-    nodes: HashMap<String, u32>,
+    nodes: RawRanks,
     #[serde(default)]
     rotation: u32,
     #[serde(default)]
     glyph: Option<String>,
     #[serde(default)]
     glyph_level: Option<u32>,
+    #[serde(default)]
+    position: Option<RawPosition>,
+}
+
+#[derive(Deserialize)]
+struct RawPosition {
+    x: i32,
+    y: i32,
 }
 
 #[derive(Deserialize)]
@@ -145,7 +202,7 @@ struct RawBoard {
 struct RawMercenary {
     id: String,
     #[serde(default)]
-    tree: HashMap<String, u32>,
+    tree: RawRanks,
     #[serde(default)]
     support: Option<String>,
     #[serde(default)]
@@ -234,7 +291,7 @@ fn detect_class_tree(profiles: &[RawProfile], data: &GameData) -> Option<String>
         .iter()
         .filter_map(|p| p.skill_tree.as_ref())
         .flat_map(|t| &t.steps)
-        .flat_map(|s| s.data.keys())
+        .flat_map(|s| s.data.0.keys())
         .filter_map(|k| k.parse().ok())
         .collect();
     let skill_bar_prefix: Vec<&str> = profiles
@@ -292,7 +349,7 @@ fn resolve_profile(
         .flat_map(|t| &t.steps)
         .map(|step| SkillStep {
             name: step.name.clone(),
-            nodes: resolve_tree_nodes(&step.data, class_tree, data),
+            nodes: resolve_tree_nodes(&step.data.0, class_tree, data),
         })
         .collect();
 
@@ -302,7 +359,7 @@ fn resolve_profile(
         .flat_map(|t| &t.steps)
         .map(|step| ParagonStep {
             name: step.name.clone(),
-            boards: step.data.iter().map(|b| resolve_board(b, data)).collect(),
+            boards: step.data.0.iter().map(|b| resolve_board(b, data)).collect(),
         })
         .collect();
 
@@ -362,7 +419,8 @@ fn resolve_item(slot: Slot, raw: &RawItem, data: &GameData) -> BuildItem {
         Rarity::Other
     };
     let unique = data.unique_item(&raw.id);
-    let name = unique.map(|u| u.name.clone()).or_else(|| raw.name.clone());
+    let unique_name = data.unique_item_name(&raw.id);
+    let name = unique_name.clone().or_else(|| raw.name.clone());
 
     let mut aspects: Vec<Aspect> = Vec::new();
     let mut affixes = Vec::new();
@@ -370,9 +428,14 @@ fn resolve_item(slot: Slot, raw: &RawItem, data: &GameData) -> BuildItem {
         if data.affix(a.nid).is_none() {
             // Unique powers are listed among the explicits.
             if let Some(power) = data.unique_power(a.nid) {
+                // A unique's power is named after the item itself.
+                let power_name = match (unique, &unique_name) {
+                    (Some(u), Some(n)) if u.name == power.name => n.clone(),
+                    _ => power.name.clone(),
+                };
                 aspects.push(Aspect {
                     id: a.nid,
-                    name: Some(power.name.clone()),
+                    name: Some(power_name),
                     description: Some(power.description.clone()),
                 });
                 continue;
@@ -526,11 +589,16 @@ fn text_files_for(raw: &PlannerData, class_tree: Option<&str>, data: &GameData) 
     };
     for p in &raw.profiles {
         for step in p.skill_tree.iter().flat_map(|t| &t.steps) {
-            add_reward_files(class_tree, &mut step.data.keys());
+            add_reward_files(class_tree, &mut step.data.0.keys());
         }
         if let Some(m) = &p.mercenary {
             let tree = data.mercenary(&m.id).and_then(|i| i.tree.as_deref());
-            add_reward_files(tree, &mut m.tree.keys());
+            add_reward_files(tree, &mut m.tree.0.keys());
+        }
+    }
+    for item in raw.items.values() {
+        if data.unique_item(&item.id).is_some() {
+            files.push(TextFile::StringList(format!("Item_{}", item.id)));
         }
     }
     for p in &raw.profiles {
@@ -543,12 +611,12 @@ fn text_files_for(raw: &PlannerData, class_tree: Option<&str>, data: &GameData) 
             .paragon
             .iter()
             .flat_map(|t| &t.steps)
-            .flat_map(|s| &s.data)
+            .flat_map(|s| &s.data.0)
         {
             let Some(layout) = data.paragon_layout(&board.id) else {
                 continue;
             };
-            for idx in board.nodes.keys().filter_map(|k| k.parse::<usize>().ok()) {
+            for idx in board.nodes.0.keys().filter_map(|k| k.parse::<usize>().ok()) {
                 if let Some(Some(node)) = layout.nodes.get(idx)
                     && is_notable(node)
                 {
@@ -599,15 +667,18 @@ pub fn is_notable(paragon_node: &str) -> bool {
 }
 
 fn resolve_board(b: &RawBoard, data: &GameData) -> ParagonBoard {
-    let nodes: Vec<u32> = b.nodes.keys().filter_map(|k| k.parse().ok()).collect();
-    paragon_board(
+    let nodes: Vec<u32> = b.nodes.0.keys().filter_map(|k| k.parse().ok()).collect();
+    let mut board = paragon_board(
         &b.id,
         (b.rotation % 4) * 90,
         b.glyph.as_deref(),
         b.glyph_level.unwrap_or_default(),
         nodes,
         data,
-    )
+    );
+    // Boards above the start board have a negative y, as on screen.
+    board.position = b.position.as_ref().map(|p| (p.x, p.y));
+    board
 }
 
 /// Board with resolved names. `nodes` are layout indices (`y * width + x`),
@@ -656,6 +727,7 @@ pub fn paragon_board(
         }),
         nodes,
         width: layout.map(|l| l.width),
+        position: None,
         notable_nodes,
     }
 }
@@ -675,6 +747,7 @@ fn resolve_mercenary(m: &RawMercenary, data: &GameData) -> MercenarySetup {
     let tree = data.mercenary(&m.id).and_then(|i| i.tree.clone());
     let chosen: HashMap<String, u32> = m
         .tree
+        .0
         .iter()
         .filter(|&(_, &rank)| rank > 0)
         .map(|(k, &v)| (k.clone(), v))
@@ -716,6 +789,27 @@ mod tests {
                 profile: None
             })
         );
+    }
+
+    #[test]
+    fn reads_both_planner_formats() {
+        for (tree, paragon) in [
+            (r#"{"605":1,"610":2}"#, r#"[{"id":"B","nodes":{"10":1}}]"#),
+            (
+                "[610,605,610]",
+                r#"{"boards":[{"id":"B","nodes":{"10":1}}],"order":[{"board":"B","index":10}]}"#,
+            ),
+        ] {
+            let ranks: RawRanks = serde_json::from_str(tree).unwrap();
+            assert_eq!(
+                ranks.0,
+                HashMap::from([("605".into(), 1), ("610".into(), 2)])
+            );
+            let boards: RawBoards = serde_json::from_str(paragon).unwrap();
+            assert_eq!(boards.0.len(), 1);
+            assert_eq!(boards.0[0].id, "B");
+            assert_eq!(boards.0[0].nodes.0["10"], 1);
+        }
     }
 
     #[test]

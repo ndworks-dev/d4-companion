@@ -6,10 +6,11 @@ use d4c_data::GameData;
 use eframe::egui;
 
 use crate::hotkeys::{self, Action, Hotkeys};
-use crate::{guide, scanner, views};
+use crate::{guide, scanner, theme, views};
 
 const KEY_LAST_INPUT: &str = "last_input";
 const KEY_LAST_PROFILE: &str = "last_profile";
+const KEY_LEVELING: &str = "leveling_mode";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -60,7 +61,11 @@ impl CompanionApp {
             error: None,
             restore_profile,
             views: views::ViewState::default(),
-            scanner: scanner::Scanner::default(),
+            scanner: scanner::Scanner::new(
+                storage
+                    .and_then(|s| eframe::get_value(s, KEY_LEVELING))
+                    .unwrap_or(true),
+            ),
             hotkeys: Hotkeys::new(&cc.egui_ctx, |a| {
                 storage.and_then(|s| eframe::get_value(s, a.storage_key()))
             }),
@@ -118,69 +123,101 @@ impl CompanionApp {
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(18.0);
         ui.horizontal(|ui| {
-            ui.label("Build:");
+            ui.add_space(6.0);
+            ui.label(theme::strong("D4 Companion").size(17.0).color(theme::TEXT));
+        });
+        ui.add_space(18.0);
+        for (tab, icon, label) in [
+            (Tab::Items, "⚔", "Itens"),
+            (Tab::Skills, "⚡", "Skills"),
+            (Tab::Paragon, "▦", "Paragon"),
+            (Tab::Mercenaries, "👤", "Mercenários"),
+            (Tab::Scan, "🔍", "Leitura de itens"),
+        ] {
+            if theme::nav_item(ui, icon, label, self.tab == tab).clicked() {
+                self.tab = tab;
+            }
+            ui.add_space(2.0);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(14.0);
+            // Bottom-up: the last line first.
+            for action in Action::ALL.iter().rev() {
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(self.hotkeys.spec(*action))
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::ACCENT),
+                    );
+                    ui.label(theme::muted(action.label()));
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.label(theme::eyebrow("Atalhos"));
+            });
+        });
+    }
+
+    fn import_bar(&mut self, ui: &mut egui::Ui) {
+        let busy = self.loading.is_some();
+        ui.horizontal(|ui| {
+            let button_width = 110.0;
             let field = egui::TextEdit::singleline(&mut self.input)
-                .hint_text("link do Maxroll (planner ou guia) ou do d4builds")
-                .desired_width(520.0);
+                .hint_text("Link do Maxroll (planner ou guia) ou do d4builds")
+                .margin(egui::Margin::symmetric(10, 8))
+                .desired_width(ui.available_width() - button_width - 12.0);
             let response = ui.add(field);
             let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let busy = self.loading.is_some();
-            if (ui
-                .add_enabled(!busy, egui::Button::new("Importar"))
-                .clicked()
-                || submitted)
-                && !busy
-                && !self.input.trim().is_empty()
-            {
+            let clicked = ui
+                .add_enabled(
+                    !busy,
+                    theme::primary_button("Importar").min_size(egui::vec2(button_width, 36.0)),
+                )
+                .clicked();
+            if (clicked || submitted) && !busy && !self.input.trim().is_empty() {
                 self.start_import(ui.ctx());
             }
-            if busy {
+        });
+        if busy {
+            ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(if d4c_d4builds::is_d4builds_url(&self.input) {
+                ui.label(theme::muted(if d4c_d4builds::is_d4builds_url(&self.input) {
                     "abrindo o d4builds (leva cerca de 1 minuto)…"
                 } else {
                     "carregando…"
-                });
-            }
-
-            if let Some(build) = &self.build {
-                ui.separator();
-                let current = build
-                    .profiles
-                    .get(self.profile)
-                    .map_or("", |p| p.name.as_str());
-                egui::ComboBox::from_id_salt("profile")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for (i, p) in build.profiles.iter().enumerate() {
-                            ui.selectable_value(&mut self.profile, i, &p.name);
-                        }
-                    });
-            }
-        });
-        if let Some(err) = &self.error {
-            ui.colored_label(egui::Color32::from_rgb(230, 90, 80), err);
+                }));
+            });
         }
-        if let Some(build) = &self.build {
-            ui.horizontal(|ui| {
-                ui.heading(&build.name);
-                ui.label(format!("({})", build.class));
+        if let Some(err) = &self.error {
+            ui.colored_label(theme::DANGER, err);
+        }
+    }
+
+    fn page_header(&mut self, ui: &mut egui::Ui) {
+        let Some(build) = &self.build else { return };
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
                 let site = if build.source.provider == "d4builds" {
                     "d4builds"
                 } else {
                     "Maxroll"
                 };
-                ui.hyperlink_to(format!("abrir no {site}"), &build.source.url);
+                theme::page_header(ui, &format!("{} · {site}", build.class), &build.name);
+                ui.hyperlink_to(
+                    egui::RichText::new(format!("abrir no {site} ↗")).size(12.0),
+                    &build.source.url,
+                );
             });
-        }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Items, "Itens");
-            ui.selectable_value(&mut self.tab, Tab::Skills, "Skills");
-            ui.selectable_value(&mut self.tab, Tab::Paragon, "Paragon");
-            ui.selectable_value(&mut self.tab, Tab::Mercenaries, "Mercenários");
-            ui.selectable_value(&mut self.tab, Tab::Scan, "Leitura de itens");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let names: Vec<&str> = build.profiles.iter().map(|p| p.name.as_str()).collect();
+                theme::segmented(ui, &names, &mut self.profile);
+            });
         });
     }
 
@@ -261,6 +298,11 @@ impl CompanionApp {
             .small()
             .color(egui::Color32::GRAY),
         );
+        ui.checkbox(&mut self.scanner.leveling, "Modo leveling")
+            .on_hover_text(
+                "Compara o item com o que está equipado (DPS ou Item Power e afixos úteis) em vez \
+                 de exigir os afixos ideais da build. Desligue no endgame.",
+            );
         if self.scanner.is_running() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -278,14 +320,27 @@ impl CompanionApp {
             );
         }
         ui.separator();
+        let profile = self
+            .build
+            .as_ref()
+            .and_then(|b| b.profiles.get(self.profile));
+        let data = self.data.as_deref();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, e) in self.scanner.history.iter().enumerate() {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.set_width(ui.available_width().min(520.0));
-                    ui.push_id(i, |ui| scanner::evaluation_ui(ui, e));
-                });
-                ui.add_space(6.0);
-            }
+            ui.with_layout(
+                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(16.0, 16.0);
+                    for (i, e) in self.scanner.history.iter().enumerate() {
+                        ui.push_id(i, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(380.0);
+                                let image = scanner::build_image(e, profile, data);
+                                scanner::evaluation_tooltip(ui, e, image);
+                            });
+                        });
+                    }
+                },
+            );
         });
     }
 }
@@ -303,7 +358,7 @@ impl eframe::App for CompanionApp {
             for action in actions {
                 match action {
                     Action::Scan => self.scanner.trigger(ctx, profile),
-                    Action::Guide => self.guide.toggle(),
+                    Action::Guide => self.guide.toggle(self.tab, profile),
                     Action::GuideNext => self.guide.next_page(),
                 }
             }
@@ -312,55 +367,81 @@ impl eframe::App for CompanionApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::Panel::top("top").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.top_bar(ui);
-            ui.add_space(2.0);
-        });
+        egui::Panel::left("sidebar")
+            .exact_size(232.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::SIDEBAR)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE))
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
+            )
+            .show(ui, |ui| self.sidebar(ui));
 
-        self.scanner.overlay(ui.ctx());
         let profile = self
             .build
             .as_ref()
             .and_then(|b| b.profiles.get(self.profile));
+        self.scanner
+            .overlay(ui.ctx(), profile, self.data.as_deref());
         self.guide.show(
             ui.ctx(),
             profile,
             self.data.as_deref(),
+            self.build.as_ref().map_or("", |b| b.class.as_str()),
+            self.views.skill_step,
             (
                 self.hotkeys.spec(Action::Guide),
                 self.hotkeys.spec(Action::GuideNext),
             ),
         );
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            if self.tab == Tab::Scan {
-                self.scan_tab(ui);
-                return;
-            }
-            let (Some(build), Some(data)) = (&self.build, &self.data) else {
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        "Cole o link de uma build do Maxroll ou do d4builds e clique em Importar.",
-                    );
-                });
-                return;
-            };
-            let Some(profile) = build.profiles.get(self.profile) else {
-                return;
-            };
-            match self.tab {
-                Tab::Items => views::items(ui, profile),
-                Tab::Skills => views::skills(ui, profile, &build.class, data, &mut self.views),
-                Tab::Paragon => views::paragon(ui, profile, data, &mut self.views),
-                Tab::Mercenaries => views::mercenaries(ui, profile),
-                Tab::Scan => {}
-            }
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin::symmetric(28, 20)),
+            )
+            .show(ui, |ui| {
+                self.import_bar(ui);
+                ui.add_space(14.0);
+                if self.tab == Tab::Scan {
+                    theme::page_header(ui, "Leitura de itens", "Comparar com a build");
+                    ui.add_space(10.0);
+                    self.scan_tab(ui);
+                    return;
+                }
+                self.page_header(ui);
+                ui.add_space(14.0);
+                let (Some(build), Some(data)) = (&self.build, &self.data) else {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(theme::muted(
+                            "Cole o link de uma build do Maxroll ou do d4builds e clique em \
+                             Importar.",
+                        ));
+                    });
+                    return;
+                };
+                let Some(profile) = build.profiles.get(self.profile) else {
+                    return;
+                };
+                match self.tab {
+                    Tab::Items => views::items(ui, profile, data, &mut self.views),
+                    Tab::Skills => {
+                        views::skills(ui, profile, &build.class, data, &mut self.views)
+                    }
+                    Tab::Paragon => views::paragon(ui, profile, data, &mut self.views),
+                    Tab::Mercenaries => {
+                        views::mercenaries(ui, profile, data, Some(&mut self.views))
+                    }
+                    Tab::Scan => {}
+                }
+            });
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, KEY_LAST_INPUT, &self.input);
+        eframe::set_value(storage, KEY_LEVELING, &self.scanner.leveling);
         if let Some(p) = self
             .build
             .as_ref()

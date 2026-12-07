@@ -13,7 +13,8 @@ d4c-maxroll.workspace = true
 d4c-d4builds.workspace = true
 d4c-vision.workspace = true
 global-hotkey.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["webp"] }
+reqwest.workspace = true
 
 [[bin]]
 name = "d4-companion"
