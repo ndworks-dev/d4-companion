@@ -332,7 +332,7 @@ impl CompanionApp {
         ui.horizontal(|ui| {
             let button_width = 110.0;
             let field = egui::TextEdit::singleline(&mut self.input)
-                .hint_text("Link do Maxroll (planner ou guia) ou do d4builds")
+                .hint_text("Link do Maxroll (planner ou guia), do d4builds ou do Mobalytics")
                 .margin(egui::Margin::symmetric(10, 8))
                 .desired_width(ui.available_width() - button_width - 12.0);
             let response = ui.add(field);
@@ -353,6 +353,9 @@ impl CompanionApp {
                 ui.label(theme::muted(
                     if d4c_d4builds::is_d4builds_url(&self.input) {
                         "abrindo o d4builds (leva cerca de 1 minuto)…"
+                    } else if d4c_d4builds::mobalytics::is_mobalytics_url(&self.input) {
+                        "abrindo o Mobalytics numa janela do navegador (se aparecer uma \
+                         verificação do Cloudflare, clique nela)…"
                     } else {
                         "carregando…"
                     },
@@ -368,10 +371,10 @@ impl CompanionApp {
         let Some(build) = &self.build else { return };
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                let site = if build.source.provider == "d4builds" {
-                    "d4builds"
-                } else {
-                    "Maxroll"
+                let site = match build.source.provider.as_str() {
+                    "d4builds" => "d4builds",
+                    "mobalytics" => "Mobalytics",
+                    _ => "Maxroll",
                 };
                 theme::page_header(ui, &format!("{} · {site}", build.class), &build.name);
                 ui.hyperlink_to(
@@ -583,7 +586,7 @@ impl eframe::App for CompanionApp {
                 let (Some(build), Some(data)) = (&self.build, &self.data) else {
                     ui.centered_and_justified(|ui| {
                         ui.label(theme::muted(
-                            "Cole o link de uma build do Maxroll ou do d4builds e clique em \
+                            "Cole o link de uma build do Maxroll, do d4builds ou do Mobalytics e clique em \
                              Importar.",
                         ));
                     });
@@ -593,7 +596,17 @@ impl eframe::App for CompanionApp {
                     return;
                 };
                 match self.tab {
-                    Tab::Items => views::items(ui, profile, data, &mut self.views),
+                    Tab::Items => {
+                        if build.source.provider == "mobalytics" {
+                            theme::notice(
+                                ui,
+                                "Os guias do Mobalytics não informam os valores dos afixos, \
+                                 só quais afixos usar. Por isso aparecem apenas os nomes.",
+                            );
+                            ui.add_space(10.0);
+                        }
+                        views::items(ui, profile, data, &mut self.views)
+                    }
                     Tab::Skills => views::skills(ui, profile, &build.class, data, &mut self.views),
                     Tab::Paragon => views::paragon(ui, profile, data, &mut self.views),
                     Tab::Mercenaries => {

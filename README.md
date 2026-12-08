@@ -1,7 +1,7 @@
 # D4 Companion
 
-Companheiro de Diablo IV para Windows. Importa a sua build do Maxroll ou do
-d4builds.gg e mostra, ao lado do jogo, o que fazer com cada item: aperte **F8**
+Companheiro de Diablo IV para Windows. Importa a sua build do Maxroll, do
+d4builds.gg ou do Mobalytics e mostra, ao lado do jogo, o que fazer com cada item: aperte **F8**
 com o mouse sobre um item e o app lê o tooltip, compara com a build e desenha o
 resultado no estilo do próprio jogo.
 
@@ -50,7 +50,9 @@ release, extraia e rode o `d4-companion.exe`.
 ## Uso
 
 1. Cole o link de um guia ou planner do Maxroll, ou de uma build do
-   d4builds.gg, e clique em **Importar**.
+   d4builds.gg ou do Mobalytics, e clique em **Importar**. O Mobalytics abre
+   numa janela do Edge ou do Chrome por alguns segundos; se aparecer uma
+   verificação do Cloudflare, clique nela.
 2. No jogo, use tela cheia sem bordas (borderless) e ative **Advanced Tooltip
    Information** nas opções, para ver as faixas de valores dos afixos.
 3. Passe o mouse sobre um item e aperte **F8**. Os atalhos podem ser trocados
@@ -79,6 +81,7 @@ gera uma versão nova: o CI testa, compila, publica a release com o zip, o
 ## Créditos
 
 - Dados do jogo: [Maxroll](https://maxroll.gg), [d4builds.gg](https://d4builds.gg),
+  [Mobalytics](https://mobalytics.gg),
   [Diablo4Companion](https://github.com/josdemmers/Diablo4Companion) (MIT) e
   [DiabloTools/d4data](https://github.com/DiabloTools/d4data).
 - Fonte da interface: IBM Plex (SIL Open Font License).

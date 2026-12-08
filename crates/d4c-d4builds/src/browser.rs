@@ -37,21 +37,30 @@ pub struct Page {
     tab: std::sync::Arc<Tab>,
 }
 
+/// Starts the local Edge or Chrome and opens `url` in a new tab. `headless`
+/// false shows a normal browser window, for sites that only serve pages to one.
+pub fn launch(url: &str, headless: bool, site: &str) -> Result<(Browser, std::sync::Arc<Tab>)> {
+    let path = browser_path().with_context(|| {
+        format!("Microsoft Edge ou Google Chrome é necessário para importar do {site}")
+    })?;
+    let browser = Browser::new(
+        LaunchOptions::default_builder()
+            .path(Some(path))
+            .headless(headless)
+            .window_size(Some(if headless { (1600, 1000) } else { (1100, 800) }))
+            .idle_browser_timeout(Duration::from_secs(180))
+            .build()?,
+    )
+    .context("abrindo o navegador")?;
+    let tab = browser.new_tab()?;
+    tab.set_default_timeout(Duration::from_secs(45));
+    tab.navigate_to(url)?.wait_until_navigated()?;
+    Ok((browser, tab))
+}
+
 impl Page {
     pub fn open(url: &str) -> Result<Self> {
-        let path = browser_path()
-            .context("Microsoft Edge ou Google Chrome é necessário para importar do d4builds")?;
-        let browser = Browser::new(
-            LaunchOptions::default_builder()
-                .path(Some(path))
-                .window_size(Some((1600, 1000)))
-                .idle_browser_timeout(Duration::from_secs(180))
-                .build()?,
-        )
-        .context("abrindo o navegador")?;
-        let tab = browser.new_tab()?;
-        tab.set_default_timeout(Duration::from_secs(45));
-        tab.navigate_to(url)?.wait_until_navigated()?;
+        let (browser, tab) = launch(url, true, "d4builds")?;
         tab.wait_for_element(".builder__stats__list")
             .context("a página não parece ser uma build do d4builds")?;
         Ok(Self {

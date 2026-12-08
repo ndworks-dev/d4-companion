@@ -108,6 +108,11 @@ pub struct GameData {
     mercenaries: HashMap<String, MercenaryInfo>,
     skill_rewards: HashMap<String, SkillReward>,
     item_images: HashMap<String, u64>,
+    /// Internal names of the affixes a charm or seal always has.
+    talisman_explicits: HashMap<String, Vec<String>>,
+    /// Affix descriptions (`+#% Maximum Life`) by the slug of their words
+    /// (`maximum-life`), the way Mobalytics names stats.
+    affix_slugs: HashMap<String, String>,
     /// Maxroll's internal affix names, for affixes the affix list lacks (seals).
     affix_names: HashMap<u64, String>,
     attribute_names: HashMap<i64, String>,
@@ -268,6 +273,61 @@ impl GameData {
         ids
     }
 
+    /// Affix description by a stat slug (`maximum-life` -> `+# Maximum Life`).
+    /// Leading words the game text lacks are dropped one at a time, so a
+    /// tempering manual's prefix (`worldly-endurance-maximum-life`) or a
+    /// planner's wording (`ranks-to-core-skills`) still finds the affix. A slug
+    /// that stops short (`attacks-reduce-evades-cooldown`) takes the shortest
+    /// affix that starts with it (`...Cooldown by # Seconds`).
+    pub fn affix_by_slug(&self, slug: &str) -> Option<&str> {
+        let mut rest = slug;
+        loop {
+            if let Some(d) = self.affix_slugs.get(rest) {
+                return Some(d);
+            }
+            let longer = format!("{rest}-");
+            if let Some((_, d)) = self
+                .affix_slugs
+                .iter()
+                .filter(|(k, _)| k.starts_with(&longer))
+                .min_by_key(|(k, _)| (k.len(), k.as_str()))
+            {
+                return Some(d);
+            }
+            // Keep at least two words: one word alone matches too much.
+            let (_, tail) = rest.split_once('-')?;
+            if !tail.contains('-') {
+                return None;
+            }
+            rest = tail;
+        }
+    }
+
+    /// Paragon board id whose name has this slug (`prodigys-tempo`), among
+    /// ids starting with `prefix` (`Paragon_Spirit_`).
+    pub fn paragon_board_by_slug(&self, prefix: &str, slug: &str) -> Option<&str> {
+        let mut ids: Vec<&str> = self
+            .paragon_board_names
+            .iter()
+            .filter(|(id, n)| id.starts_with(prefix) && slugify(n) == slug)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.first().copied()
+    }
+
+    /// Glyph id whose name has this slug (`jagged-plume`).
+    pub fn glyph_by_slug(&self, slug: &str) -> Option<&str> {
+        let mut ids: Vec<&str> = self
+            .glyph_names
+            .iter()
+            .filter(|(_, n)| slugify(n) == slug)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.first().copied()
+    }
+
     pub fn glyph_by_name(&self, name: &str) -> Option<&str> {
         self.glyph_names
             .iter()
@@ -318,6 +378,31 @@ impl GameData {
         self.skill_rewards.get(reward_id)
     }
 
+    /// Every item id with an image, for planners that name items instead of
+    /// giving their ids.
+    pub fn item_ids(&self) -> impl Iterator<Item = &str> {
+        self.item_images.keys().map(String::as_str)
+    }
+
+    /// The affixes a charm or seal always rolls (Hellfire Torch: All Stats,
+    /// Resistance to All Elements, All Skills).
+    pub fn talisman_affixes(&self, item_id: &str) -> Vec<&AffixInfo> {
+        let Some(names) = self.talisman_explicits.get(item_id) else {
+            return Vec::new();
+        };
+        names
+            .iter()
+            .filter_map(|name| {
+                let sno = self
+                    .affix_names
+                    .iter()
+                    .find(|(_, n)| *n == name)
+                    .map(|(sno, _)| *sno)?;
+                self.affix(sno)
+            })
+            .collect()
+    }
+
     /// Image id of an item (see [`icon_url`]).
     pub fn item_image(&self, item_id: &str) -> Option<u64> {
         self.item_images.get(item_id).copied()
@@ -366,6 +451,11 @@ impl GameData {
                 description: raw.description,
                 percent,
             };
+            if !info.description.is_empty() {
+                self.affix_slugs
+                    .entry(slugify(&info.description))
+                    .or_insert_with(|| info.description.clone());
+            }
             for sno in raw.id_sno_list.iter().filter_map(|s| s.parse().ok()) {
                 self.affixes_by_sno
                     .entry(sno)
@@ -572,6 +662,19 @@ impl GameData {
                 if let Some(image) = item["image"].as_u64().filter(|&i| i != 0) {
                     self.item_images.insert(id.clone(), image);
                 }
+                // Talismans with fixed affixes (Hellfire Torch), which guides omit.
+                let kind = item["type"].as_str().unwrap_or_default();
+                if kind == "Charm" || kind.contains("Seal") {
+                    let explicits: Vec<String> = item["explicits"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| e.as_str().map(str::to_string))
+                        .collect();
+                    if !explicits.is_empty() {
+                        self.talisman_explicits.insert(id.clone(), explicits);
+                    }
+                }
                 if item["type"] == "Gem" {
                     let effects = item["socketedEffects"]
                         .as_array()
@@ -638,6 +741,42 @@ impl GameData {
         }
         Ok(())
     }
+}
+
+/// Lowercase words joined by `-`, without apostrophes or symbols:
+/// `+#% Prodigy's Tempo` -> `prodigys-tempo`. Mobalytics names things this way.
+pub fn slugify(text: &str) -> String {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            word.extend(c.to_lowercase());
+        } else if matches!(c, '\'' | '’') {
+            continue;
+        } else if !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    // The multiplier sign: `x#% Vulnerable Damage Multiplier`.
+    if words.first().is_some_and(|w| w == "x") {
+        words.remove(0);
+    }
+    // `Berú` -> `beru`.
+    words
+        .join("-")
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            other => other,
+        })
+        .collect()
 }
 
 fn load_name_list(path: &Path) -> Result<HashMap<String, String>> {
@@ -721,5 +860,22 @@ fn format_number(v: f64) -> String {
         format!("-{out}")
     } else {
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slugify;
+
+    #[test]
+    fn slugifies_like_mobalytics() {
+        assert_eq!(slugify("Prodigy's Tempo"), "prodigys-tempo");
+        assert_eq!(slugify("+#% Maximum Life"), "maximum-life");
+        assert_eq!(
+            slugify("x#% Vulnerable Damage Multiplier"),
+            "vulnerable-damage-multiplier"
+        );
+        assert_eq!(slugify("1000 Year Storm"), "1000-year-storm");
+        assert_eq!(slugify("Berú of the Multitude"), "beru-of-the-multitude");
     }
 }

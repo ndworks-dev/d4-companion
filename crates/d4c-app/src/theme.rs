@@ -213,6 +213,19 @@ pub fn card() -> egui::Frame {
         .inner_margin(Margin::same(16))
 }
 
+/// One-line notice in the warning color, e.g. what an imported guide lacks.
+pub fn notice(ui: &mut egui::Ui, text: &str) {
+    egui::Frame::NONE
+        .fill(WARN.gamma_multiply(0.08))
+        .stroke(Stroke::new(1.0, WARN.gamma_multiply(0.45)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text).size(12.5).color(WARN));
+        });
+}
+
 /// Small uppercase-style label above a section.
 pub fn eyebrow(text: impl Into<String>) -> RichText {
     RichText::new(text.into().to_uppercase())

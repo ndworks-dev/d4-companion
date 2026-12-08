@@ -3,6 +3,7 @@
 //! the names it shows onto game data ids (skill tree nodes, paragon boards...).
 
 pub mod browser;
+pub mod mobalytics;
 pub mod raw;
 
 use std::collections::HashSet;
@@ -22,8 +23,8 @@ pub fn is_d4builds_url(input: &str) -> bool {
     input.contains("d4builds.gg/builds/")
 }
 
-/// Imports a build from any supported link: d4builds pages, or Maxroll
-/// planner/guide links and planner ids.
+/// Imports a build from any supported link: d4builds and Mobalytics pages, or
+/// Maxroll planner/guide links and planner ids.
 pub fn import_link(
     input: &str,
     data: &GameData,
@@ -31,6 +32,8 @@ pub fn import_link(
 ) -> Result<(Build, usize)> {
     if is_d4builds_url(input) {
         import(input.trim(), data)
+    } else if mobalytics::is_mobalytics_url(input) {
+        mobalytics::import(input, data)
     } else {
         let planner = d4c_maxroll::resolve_input(input, client)?;
         d4c_maxroll::import(&planner, data, client)
@@ -210,7 +213,7 @@ fn resolve_variant(v: &RawVariant, boards: &[BoardRef], class: &str, data: &Game
 // ---- items ----------------------------------------------------------------
 
 /// d4builds slot label (`Chest Armor`, `Ring 1`, `ChestArmor`...) to a slot.
-fn slot_from_label(label: &str) -> Option<Slot> {
+pub(crate) fn slot_from_label(label: &str) -> Option<Slot> {
     let key: String = label
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -345,7 +348,7 @@ fn is_placeholder(name: &str) -> bool {
 }
 
 /// `Blasting Aspect` -> `Blasting`; `Aspect of Merciless Cold` -> `of Merciless Cold`.
-fn aspect(name: &str, data: &GameData) -> Aspect {
+pub(crate) fn aspect(name: &str, data: &GameData) -> Aspect {
     let short = name
         .strip_suffix(" Aspect")
         .or_else(|| name.strip_prefix("Aspect "))
@@ -474,15 +477,14 @@ fn board_refs(p: &RawParagon, class: &str, data: &GameData) -> Vec<BoardRef> {
                 .and_then(|n| data.paragon_boards_named(n).first().map(|s| s.to_string()))
         })
         .collect();
-    // `Paragon_Sorc_03` -> `Paragon_Sorc_00` for the start board.
-    let start_id = named_ids
-        .iter()
-        .flatten()
-        .find_map(|id| {
+    // The class's start board, else one named like the others (`Paragon_Sorc_03`
+    // -> `Paragon_Sorc_00`).
+    let start_id = start_board_for(class, data).or_else(|| {
+        named_ids.iter().flatten().find_map(|id| {
             id.rsplit_once('_')
                 .map(|(prefix, _)| format!("{prefix}_00"))
         })
-        .or_else(|| start_board_for(class, data));
+    });
 
     p.boards
         .iter()
@@ -508,28 +510,39 @@ fn board_refs(p: &RawParagon, class: &str, data: &GameData) -> Vec<BoardRef> {
         .collect()
 }
 
-fn start_board_for(class: &str, data: &GameData) -> Option<String> {
-    let prefix = match class {
+/// Start of the class's paragon board ids: `Paragon_Sorc_`, `Paragon_Spirit_`.
+pub(crate) fn paragon_prefix(class: &str) -> String {
+    let short = match class {
         "Barbarian" => "Barb",
         "Sorcerer" => "Sorc",
         "Necromancer" => "Necro",
+        "Spiritborn" => "Spirit",
         other => other,
     };
-    let id = format!("Paragon_{prefix}_00");
-    data.paragon_layout(&id).map(|_| id)
+    format!("Paragon_{short}_")
+}
+
+/// The class's start board (`Paragon_Sorc_00`, but `Paragon_Spirit_0`).
+pub(crate) fn start_board_for(class: &str, data: &GameData) -> Option<String> {
+    let prefix = paragon_prefix(class);
+    data.paragon_boards_named("Start")
+        .into_iter()
+        .find(|id| id.starts_with(&prefix))
+        .filter(|id| data.paragon_layout(id).is_some())
+        .map(str::to_string)
 }
 
 // ---- mercenaries ----------------------------------------------------------
 
 /// Portrait name prefix and mercenary id.
-const MERCENARIES: &[(&str, &str)] = &[
+pub(crate) const MERCENARIES: &[(&str, &str)] = &[
     ("raheir", "MercenaryClass_ShieldBearer"),
     ("varyndi", "MercenaryClass_BerserkerCrone"),
     ("aldkin", "MercenaryClass_CursedChild"),
     ("subo", "MercenaryClass_BountyHunter"),
 ];
 
-fn mercenary_id(icon: &str) -> Option<&'static str> {
+pub(crate) fn mercenary_id(icon: &str) -> Option<&'static str> {
     let icon = icon.to_ascii_lowercase();
     MERCENARIES
         .iter()
