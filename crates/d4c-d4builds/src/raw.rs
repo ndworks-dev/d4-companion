@@ -9,6 +9,28 @@ pub struct RawVariant {
     pub skills: Vec<RawSkillNode>,
     pub paragon: RawParagon,
     pub mercenaries: RawMercenaries,
+    #[serde(default)]
+    pub war_plans: Vec<RawWarPlan>,
+}
+
+/// One War Plan tree as the War Plans tab shows it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RawWarPlan {
+    /// Tab label, e.g. `Pits`, `Tyrael's Boons`.
+    pub tree: String,
+    /// Names of every node drawn, to tell trees apart.
+    #[serde(default)]
+    pub layout: String,
+    pub nodes: Vec<RawWarPlanNode>,
+    /// Node names in the leveling path's order.
+    #[serde(default)]
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawWarPlanNode {
+    pub name: String,
+    pub rank: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

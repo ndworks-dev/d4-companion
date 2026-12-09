@@ -30,6 +30,21 @@ pub struct Profile {
     pub skill_steps: Vec<SkillStep>,
     pub paragon_steps: Vec<ParagonStep>,
     pub mercenary: Option<MercenarySetup>,
+    /// War Plan trees with points, in the game's tab order.
+    #[serde(default)]
+    pub war_plans: Vec<WarPlan>,
+}
+
+/// The points a build spends in one War Plan tree (Pit, Helltide, the
+/// seasonal tree...).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WarPlan {
+    /// Maxroll's tree id, e.g. `Warplans_Pit`.
+    pub tree: String,
+    /// English name, e.g. `The Pit`.
+    pub name: String,
+    /// Nodes with points, in the order the guide spends them.
+    pub nodes: Vec<SkillNode>,
 }
 
 /// An internal game id with its English display name.

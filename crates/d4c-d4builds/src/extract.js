@@ -90,6 +90,24 @@
     return JSON.stringify({ slots, active: [...new Set(active)] });
   }
 
+  if (tab === "warplans") {
+    // The War Plan tree shown. `layout` (every node's name) tells trees apart,
+    // to know when a newly picked tree has replaced the previous one.
+    const active = q(document, ".warplan-tab.active img");
+    return JSON.stringify({
+      tree: active ? active.alt : "",
+      layout: qa(document, ".viewer-node .node-icon").map((i) => i.alt).join("|"),
+      nodes: qa(document, ".viewer-node.allocated").map((n) => {
+        const icon = q(n, ".node-icon");
+        return {
+          name: icon ? icon.alt : "",
+          rank: parseInt(text(q(n, ".node-rank-badge")) || "1", 10) || 1,
+        };
+      }),
+      path: qa(document, ".skill__tree__leveling__list .build__skill__icon").map((i) => i.alt),
+    });
+  }
+
   if (tab === "variants") {
     const input = q(document, ".builder__variant__input");
     return JSON.stringify({

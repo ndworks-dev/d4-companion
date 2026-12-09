@@ -214,6 +214,7 @@ fn print_build(build: &Build, index: usize, all_steps: bool) {
     print_skills(profile);
     print_paragon(profile, all_steps);
     print_mercenaries(profile);
+    print_war_plans(profile);
 }
 
 fn section(title: &str) {
@@ -352,6 +353,31 @@ fn print_mercenaries(p: &Profile) {
             .as_ref()
             .map_or("?", |s| s.name.as_str());
         println!("Reinforcement: {} -> {}", r.name, skill);
+    }
+    println!();
+}
+
+fn print_war_plans(p: &Profile) {
+    section("War Plans");
+    if p.war_plans.is_empty() {
+        println!("(none)\n");
+        return;
+    }
+    for plan in &p.war_plans {
+        let total: u32 = plan.nodes.iter().map(|n| n.rank).sum();
+        println!("-- {} ({} points)", plan.name, total);
+        let nodes: Vec<String> = plan
+            .nodes
+            .iter()
+            .map(|n| {
+                if n.rank > 1 {
+                    format!("{}x {}", n.rank, n.name)
+                } else {
+                    n.name.clone()
+                }
+            })
+            .collect();
+        println!("   {}", nodes.join(", "));
     }
     println!();
 }

@@ -270,6 +270,7 @@ mod tests {
                 boards: vec![board(), board()],
             }],
             mercenary: None,
+            war_plans: Vec::new(),
         };
         let mut guide = Guide::default();
         guide.toggle(Tab::Skills, Some(&profile));

@@ -9,10 +9,14 @@ use anyhow::{Context, Result, bail};
 use headless_chrome::{Browser, LaunchOptions, Tab};
 use serde::de::DeserializeOwned;
 
-use crate::raw::{RawGear, RawMercenaries, RawParagon, RawSkillNode, RawVariant, RawVariantList};
+use crate::raw::{
+    RawGear, RawMercenaries, RawParagon, RawSkillNode, RawVariant, RawVariantList, RawWarPlan,
+};
 
 const EXTRACT_JS: &str = include_str!("extract.js");
 const TAB_SETTLE: Duration = Duration::from_millis(1500);
+/// Longest wait for a War Plan tree to replace the previous one.
+const WAR_PLAN_TIMEOUT: Duration = Duration::from_secs(8);
 const VARIANT_BUTTON: &str = ".build-variant-dropdown .dropdown__button";
 
 fn browser_path() -> Option<PathBuf> {
@@ -143,6 +147,8 @@ impl Page {
         let paragon: RawParagon = self.extract("paragon")?;
         self.open_tab("Mercenaries", ".skill__tree--merc")?;
         let mercenaries: RawMercenaries = self.extract("mercenaries")?;
+        // Older builds have no War Plans tab.
+        let war_plans = self.read_war_plans().unwrap_or_default();
         self.open_tab("Gear & Skills", ".builder__stats__list")?;
         Ok(RawVariant {
             name,
@@ -150,6 +156,44 @@ impl Page {
             skills,
             paragon,
             mercenaries,
+            war_plans,
         })
+    }
+
+    /// Reads every tree of the War Plans tab, picking them one by one.
+    fn read_war_plans(&self) -> Result<Vec<RawWarPlan>> {
+        self.open_tab("War Plans", ".warplan-tab")?;
+        let count = self.tab.find_elements(".warplan-tab")?.len();
+        let mut shown: RawWarPlan = self.extract("warplans")?;
+        let mut plans = Vec::new();
+        for i in 0..count {
+            let pick = format!(
+                "(() => {{ const t = document.querySelectorAll('.warplan-tab')[{i}]; \
+                 if (!t) return 'missing'; if (t.classList.contains('active')) return 'active'; \
+                 t.click(); return 'clicked'; }})()"
+            );
+            let picked = self.tab.evaluate(&pick, false)?.value;
+            match picked.as_ref().and_then(|v| v.as_str()) {
+                Some("active") => {}
+                Some("clicked") => {
+                    // The tree takes a moment to be replaced; wait until it is.
+                    let started = std::time::Instant::now();
+                    loop {
+                        std::thread::sleep(Duration::from_millis(250));
+                        let now: RawWarPlan = self.extract("warplans")?;
+                        let replaced = !now.layout.is_empty() && now.layout != shown.layout;
+                        if replaced || started.elapsed() > WAR_PLAN_TIMEOUT {
+                            break;
+                        }
+                    }
+                    // Let the ranks and the leveling path fill in.
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                _ => continue,
+            }
+            shown = self.extract("warplans")?;
+            plans.push(shown.clone());
+        }
+        Ok(plans)
     }
 }

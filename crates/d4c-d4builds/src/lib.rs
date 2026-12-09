@@ -13,8 +13,8 @@ use d4c_core::*;
 use d4c_data::GameData;
 use d4c_data::text::TextFile;
 use d4c_maxroll::{
-    CLASS_TREES, board_text_files, mercenary_name, named_power, paragon_board, resolve_tree_nodes,
-    tree_text_files,
+    CLASS_TREES, WarPlanIndex, board_text_files, mercenary_name, named_power, paragon_board,
+    resolve_tree_nodes, sort_war_plans, tree_text_files, war_plan_text_files,
 };
 
 use raw::*;
@@ -98,10 +98,11 @@ pub fn resolve(url: &str, variants: &[RawVariant], data: &GameData) -> Build {
         text.prefetch(&text_files(variants, &boards, &class, data));
     }
 
+    let war_plans = WarPlanIndex::new(data);
     let profiles = variants
         .iter()
         .zip(&boards)
-        .map(|(v, b)| resolve_variant(v, b, &class, data))
+        .map(|(v, b)| resolve_variant(v, b, &class, &war_plans, data))
         .collect();
     let slug = url
         .split("/builds/")
@@ -157,13 +158,21 @@ fn text_files(
     for b in boards.iter().flatten() {
         files.extend(board_text_files(&b.id, &b.nodes, data));
     }
-    let _ = variants;
+    if variants.iter().any(|v| !v.war_plans.is_empty()) {
+        files.extend(war_plan_text_files(data));
+    }
     files.sort_by_key(|f| format!("{f:?}"));
     files.dedup();
     files
 }
 
-fn resolve_variant(v: &RawVariant, boards: &[BoardRef], class: &str, data: &GameData) -> Profile {
+fn resolve_variant(
+    v: &RawVariant,
+    boards: &[BoardRef],
+    class: &str,
+    war_plans: &WarPlanIndex,
+    data: &GameData,
+) -> Profile {
     let section = |title: &str| -> Vec<Named> {
         v.gear
             .skill_sections
@@ -207,7 +216,30 @@ fn resolve_variant(v: &RawVariant, boards: &[BoardRef], class: &str, data: &Game
                 .collect(),
         }],
         mercenary: resolve_mercenary(&v.mercenaries, data),
+        war_plans: {
+            let mut plans: Vec<WarPlan> = v
+                .war_plans
+                .iter()
+                .filter_map(|w| resolve_war_plan(w, war_plans, data))
+                .collect();
+            sort_war_plans(&mut plans, data);
+            plans
+        },
     }
+}
+
+/// A War Plan tree, its nodes in the leveling path's order.
+fn resolve_war_plan(w: &RawWarPlan, index: &WarPlanIndex, data: &GameData) -> Option<WarPlan> {
+    let mut nodes: Vec<&RawWarPlanNode> = w.nodes.iter().filter(|n| !n.name.is_empty()).collect();
+    nodes.sort_by_key(|n| {
+        w.path
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&n.name))
+            .unwrap_or(usize::MAX)
+    });
+    let points: Vec<(&str, u32)> = nodes.iter().map(|n| (n.name.as_str(), n.rank)).collect();
+    let layout: Vec<&str> = w.layout.split('|').filter(|n| !n.is_empty()).collect();
+    index.resolve(&w.tree, &points, &layout, data)
 }
 
 // ---- items ----------------------------------------------------------------

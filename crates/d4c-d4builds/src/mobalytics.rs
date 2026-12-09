@@ -15,8 +15,8 @@ use d4c_core::*;
 use d4c_data::text::TextFile;
 use d4c_data::{GameData, slugify};
 use d4c_maxroll::{
-    CLASS_TREES, board_text_files, mercenary_name, named_power, paragon_board, resolve_tree_nodes,
-    tree_text_files,
+    CLASS_TREES, WarPlanIndex, board_text_files, mercenary_name, named_power, paragon_board,
+    resolve_tree_nodes, sort_war_plans, tree_text_files, war_plan_text_files,
 };
 use serde::Deserialize;
 
@@ -50,6 +50,15 @@ pub struct RawVariant {
     pub bar: Vec<RawBarSkill>,
     pub paragon: RawParagon,
     pub mercenary: RawMercenary,
+    #[serde(default)]
+    pub war_plans: Vec<RawWarPlan>,
+}
+
+/// One War Plan tree: its slug (`the-pit`) and a node slug per point.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RawWarPlan {
+    pub tree: String,
+    pub nodes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -183,6 +192,7 @@ pub fn resolve(url: &str, doc: &RawDoc, data: &GameData) -> Build {
     }
     // Every node of the class tree with its name, to look the slugs up in.
     let tree = TreeIndex::new(&class, data);
+    let war_plans = WarPlanIndex::new(data);
 
     let profiles = doc
         .variants
@@ -228,6 +238,19 @@ pub fn resolve(url: &str, doc: &RawDoc, data: &GameData) -> Build {
                     .collect(),
             }],
             mercenary: resolve_mercenary(&v.mercenary, data),
+            war_plans: {
+                let mut plans: Vec<WarPlan> = v
+                    .war_plans
+                    .iter()
+                    .filter_map(|w| {
+                        let points: Vec<(&str, u32)> =
+                            w.nodes.iter().map(|n| (n.as_str(), 1)).collect();
+                        war_plans.resolve(&w.tree, &points, &[], data)
+                    })
+                    .collect();
+                sort_war_plans(&mut plans, data);
+                plans
+            },
         })
         .collect();
 
@@ -268,6 +291,7 @@ fn text_files(boards: &[Vec<BoardRef>], class: &str, data: &GameData) -> Vec<Tex
     for b in boards.iter().flatten() {
         files.extend(board_text_files(&b.id, &b.nodes, data));
     }
+    files.extend(war_plan_text_files(data));
     // Names of seals and set charms, to find their artwork.
     files.extend(
         talisman_ids(class, data)

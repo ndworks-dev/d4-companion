@@ -7,7 +7,8 @@ resultado no estilo do próprio jogo.
 
 - **Itens:** o equipamento da build com afixos, greater affixes, têmpera,
   aspectos, gemas e runas, e os talismãs (selo e charms).
-- **Skills, Paragon e Mercenários:** as árvores da build, passo a passo.
+- **Skills, Paragon, Mercenários e War Plans:** as árvores da build, passo a
+  passo, incluindo os pontos de cada árvore do War Plan e a ordem de gasto.
 - **Leitura de itens (F8):** marca os afixos que a build quer, os que faltam e
   dá o veredito (equipar, guardar, descartar). O modo leveling compara com o
   que você tem equipado.

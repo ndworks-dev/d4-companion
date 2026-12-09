@@ -1005,6 +1005,7 @@ mod tests {
             skill_steps: Vec::new(),
             paragon_steps: Vec::new(),
             mercenary: None,
+            war_plans: Vec::new(),
         }
     }
 

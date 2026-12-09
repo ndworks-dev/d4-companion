@@ -18,6 +18,7 @@ pub enum Tab {
     Skills,
     Paragon,
     Mercenaries,
+    WarPlans,
     Scan,
 }
 
@@ -225,6 +226,7 @@ impl CompanionApp {
             (Tab::Skills, "⚡", "Skills"),
             (Tab::Paragon, "▦", "Paragon"),
             (Tab::Mercenaries, "👤", "Mercenários"),
+            (Tab::WarPlans, "🗺", "War Plans"),
             (Tab::Scan, "🔍", "Leitura de itens"),
         ] {
             if theme::nav_item(ui, icon, label, self.tab == tab).clicked() {
@@ -612,6 +614,7 @@ impl eframe::App for CompanionApp {
                     Tab::Mercenaries => {
                         views::mercenaries(ui, profile, data, Some(&mut self.views))
                     }
+                    Tab::WarPlans => views::war_plans(ui, profile, data, &mut self.views),
                     Tab::Scan => {}
                 }
             });
@@ -647,6 +650,7 @@ fn initial_tab() -> Tab {
         Ok("skills") => Tab::Skills,
         Ok("paragon") => Tab::Paragon,
         Ok("mercenaries") => Tab::Mercenaries,
+        Ok("warplans") => Tab::WarPlans,
         Ok("scan") => Tab::Scan,
         _ => Tab::Items,
     }

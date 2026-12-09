@@ -25,6 +25,9 @@ pub struct ViewState {
     skill_camera: Camera,
     paragon_camera: Camera,
     mercenary_camera: Camera,
+    /// Index into the profile's War Plan trees.
+    war_plan: usize,
+    war_plan_camera: Camera,
 }
 
 // ---------------------------------------------------------------- shared
@@ -712,7 +715,7 @@ pub fn skill_tree_canvas(
     tree_canvas(ui, tree, data, taken, None, CLASS_TREE);
 }
 
-/// Proportions that differ between the class and mercenary trees.
+/// Proportions that differ between the class, mercenary and War Plan trees.
 #[derive(Clone, Copy)]
 struct TreeLook {
     /// Vertical spread of the layout (the mercenary layout is squat).
@@ -727,6 +730,10 @@ const CLASS_TREE: TreeLook = TreeLook {
 };
 const MERCENARY_TREE: TreeLook = TreeLook {
     stretch_y: 1.45,
+    hub: 0.4,
+};
+const WAR_PLAN_TREE: TreeLook = TreeLook {
+    stretch_y: 1.0,
     hub: 0.4,
 };
 
@@ -1357,4 +1364,66 @@ pub fn mercenaries(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- war plans
+
+pub fn war_plans(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut ViewState) {
+    if profile.war_plans.is_empty() {
+        hint_text(ui, "Este perfil não define War Plans.");
+        return;
+    }
+    state.war_plan = state.war_plan.min(profile.war_plans.len() - 1);
+
+    egui::Panel::left("war_plans_list")
+        .resizable(true)
+        .default_size(320.0)
+        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+            right: 12,
+            ..Default::default()
+        }))
+        .show(ui, |ui| {
+            for (i, plan) in profile.war_plans.iter().enumerate() {
+                let points: u32 = plan.nodes.iter().map(|n| n.rank).sum();
+                let selected = state.war_plan == i;
+                let text = RichText::new(format!("{}  ·  {points}", plan.name))
+                    .color(if selected { TEXT } else { TEXT2 });
+                let row = egui::Button::selectable(selected, text)
+                    .min_size(vec2(ui.available_width(), 26.0));
+                if ui
+                    .with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                        ui.add(row)
+                    })
+                    .inner
+                    .clicked()
+                    && !selected
+                {
+                    state.war_plan = i;
+                    state.war_plan_camera = Camera::default();
+                }
+            }
+            ui.add_space(10.0);
+            let plan = &profile.war_plans[state.war_plan];
+            ui.label(theme::eyebrow("Ordem dos pontos"));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for node in &plan.nodes {
+                    node_row(ui, node, data, 24.0, RichText::new(&node.name).color(TEXT2));
+                }
+            });
+        });
+
+    let plan = &profile.war_plans[state.war_plan];
+    let taken: HashMap<u32, (&str, u32)> = plan
+        .nodes
+        .iter()
+        .map(|n| (n.node_id, (n.name.as_str(), n.rank)))
+        .collect();
+    tree_canvas(
+        ui,
+        &plan.tree,
+        data,
+        &taken,
+        Some(&mut state.war_plan_camera),
+        WAR_PLAN_TREE,
+    );
 }

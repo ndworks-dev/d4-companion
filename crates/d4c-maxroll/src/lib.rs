@@ -111,6 +111,10 @@ struct RawProfile {
     paragon: Option<RawSteps<RawBoards>>,
     #[serde(default)]
     mercenary: Option<RawMercenary>,
+    /// Node ids per War Plan tree (in [`GameData::war_plan_trees`] order), one
+    /// entry per point, in spending order.
+    #[serde(default)]
+    war_plans: Vec<Vec<u32>>,
 }
 
 #[derive(Deserialize)]
@@ -384,6 +388,16 @@ fn resolve_profile(
         skill_steps,
         paragon_steps,
         mercenary: p.mercenary.as_ref().map(|m| resolve_mercenary(m, data)),
+        war_plans: p
+            .war_plans
+            .iter()
+            .zip(data.war_plan_trees())
+            .filter(|(points, _)| !points.is_empty())
+            .map(|(points, tree)| {
+                let points: Vec<(u32, u32)> = points.iter().map(|&id| (id, 1)).collect();
+                war_plan(tree, &points, data)
+            })
+            .collect(),
     }
 }
 
@@ -625,6 +639,10 @@ fn text_files_for(raw: &PlannerData, class_tree: Option<&str>, data: &GameData) 
             let tree = data.mercenary(&m.id).and_then(|i| i.tree.as_deref());
             add_reward_files(tree, &mut m.tree.0.keys());
         }
+        for (points, tree) in p.war_plans.iter().zip(data.war_plan_trees()) {
+            let ids: Vec<String> = points.iter().map(u32::to_string).collect();
+            add_reward_files(Some(tree), &mut ids.iter());
+        }
     }
     for item in raw.items.values() {
         if data.unique_item(&item.id).is_some() {
@@ -797,9 +815,213 @@ fn resolve_mercenary(m: &RawMercenary, data: &GameData) -> MercenarySetup {
     }
 }
 
+// ---- war plans --------------------------------------------------------------
+
+/// Each War Plan tree: its id, English name, and the other names guides give
+/// it (d4builds tab labels, Mobalytics slugs), compared as slugs.
+const WAR_PLAN_NAMES: &[(&str, &str, &[&str])] = &[
+    ("Warplans_General", "War Plan Tactics", &["tactics"]),
+    ("Warplans_Whispers", "Tree of Whispers", &["whispers"]),
+    ("Warplans_NightmareDungeons", "Nightmare Dungeons", &[]),
+    ("Warplans_Helltide", "Helltide", &["helltides"]),
+    ("Warplans_Undercity", "The Undercity", &["undercity"]),
+    ("Warplans_BossLair", "Lair Bosses", &["boss-lairs"]),
+    ("Warplans_InfernalHordes", "Infernal Hordes", &[]),
+    ("Warplans_Pit", "The Pit", &["pit", "pits"]),
+    // The season's tree; its name changes every season.
+    ("Warplans_Seasonal_General", "Tyrael's Boons", &[]),
+];
+
+/// English name of a War Plan tree.
+pub fn war_plan_name(tree: &str) -> String {
+    WAR_PLAN_NAMES
+        .iter()
+        .find(|(id, ..)| *id == tree)
+        .map(|(_, name, _)| name.to_string())
+        .unwrap_or_else(|| humanize_id(tree.trim_start_matches("Warplans_")))
+}
+
+/// The War Plan tree a guide's name for it (`Pits`, `the-undercity`) refers to.
+pub fn war_plan_by_name(name: &str) -> Option<&'static str> {
+    let slug = d4c_data::slugify(name);
+    WAR_PLAN_NAMES
+        .iter()
+        .find(|(_, n, aliases)| d4c_data::slugify(n) == slug || aliases.contains(&slug.as_str()))
+        .map(|(id, ..)| *id)
+}
+
+/// Text files with the names of every War Plan node.
+pub fn war_plan_text_files(data: &GameData) -> Vec<TextFile> {
+    let mut files: Vec<TextFile> = data
+        .war_plan_trees()
+        .iter()
+        .flat_map(|t| tree_text_files(t, data))
+        .collect();
+    files.sort_by_key(|f| format!("{f:?}"));
+    files.dedup();
+    files
+}
+
+/// A War Plan tree from points in spending order: `(node id, points)` pairs,
+/// where a node may come up more than once.
+pub fn war_plan(tree: &str, points: &[(u32, u32)], data: &GameData) -> WarPlan {
+    let mut order: Vec<u32> = Vec::new();
+    let mut ranks: HashMap<String, u32> = HashMap::new();
+    for &(id, rank) in points {
+        if !order.contains(&id) {
+            order.push(id);
+        }
+        *ranks.entry(id.to_string()).or_default() += rank;
+    }
+    let mut nodes = resolve_tree_nodes(&ranks, Some(tree), data);
+    nodes.sort_by_key(|n| order.iter().position(|&id| id == n.node_id));
+    WarPlan {
+        tree: tree.to_string(),
+        name: war_plan_name(tree),
+        nodes,
+    }
+}
+
+/// Puts War Plan trees in the game's tab order (guides list them in their own).
+pub fn sort_war_plans(plans: &mut [WarPlan], data: &GameData) {
+    plans.sort_by_key(|w| data.war_plan_trees().iter().position(|t| *t == w.tree));
+}
+
+/// Every node of every War Plan tree with its English name, to find the
+/// nodes guides name (d4builds by name, Mobalytics by slug).
+pub struct WarPlanIndex {
+    trees: Vec<(String, Vec<SkillNode>)>,
+}
+
+impl WarPlanIndex {
+    /// Fetch [`war_plan_text_files`] first, or the nodes have no names.
+    pub fn new(data: &GameData) -> Self {
+        let trees = data
+            .war_plan_trees()
+            .iter()
+            .map(|tree| {
+                let all: HashMap<String, u32> = data
+                    .skill_tree(tree)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, n)| n.reward_id.is_some())
+                    .map(|(id, _)| (id.to_string(), 0))
+                    .collect();
+                (tree.clone(), resolve_tree_nodes(&all, Some(tree), data))
+            })
+            .collect();
+        Self { trees }
+    }
+
+    /// Resolves a tree a guide shows as its name (or slug) and its nodes'
+    /// names (or slugs) with their points, in spending order. The tree is
+    /// found by name, else by the nodes it holds (the seasonal tree changes
+    /// name every season). `layout` lists every node the guide draws, when
+    /// known. `None` when no node is recognized.
+    pub fn resolve(
+        &self,
+        tree_name: &str,
+        points: &[(&str, u32)],
+        layout: &[&str],
+        data: &GameData,
+    ) -> Option<WarPlan> {
+        let slugs: Vec<(String, u32)> = points
+            .iter()
+            .map(|&(name, rank)| (d4c_data::slugify(name), rank))
+            .collect();
+        let hits = |nodes: &[SkillNode]| {
+            slugs
+                .iter()
+                .filter(|(s, _)| nodes.iter().any(|n| d4c_data::slugify(&n.name) == *s))
+                .count()
+        };
+        let by_name = war_plan_by_name(tree_name)
+            .and_then(|id| self.trees.iter().find(|(t, _)| t == id))
+            .filter(|(_, nodes)| hits(nodes) > 0);
+        let (tree, nodes) = by_name.or_else(|| {
+            self.trees
+                .iter()
+                .map(|t| (t, hits(&t.1)))
+                .filter(|&(_, h)| h > 0)
+                .max_by_key(|&(_, h)| h)
+                .map(|(t, _)| t)
+        })?;
+
+        // A guide may name a node differently from the game (d4builds calls
+        // the Undercity's Thief's Gambit "Pathfinder"). When it draws the
+        // whole tree and a single node on each side has no match, they are
+        // the same node.
+        let drawn: Vec<String> = layout.iter().map(|n| d4c_data::slugify(n)).collect();
+        let unknown: Vec<&String> = drawn
+            .iter()
+            .filter(|s| !nodes.iter().any(|n| d4c_data::slugify(&n.name) == **s))
+            .collect();
+        let undrawn: Vec<&SkillNode> = nodes
+            .iter()
+            .filter(|n| !drawn.contains(&d4c_data::slugify(&n.name)))
+            .collect();
+        let renamed = match (unknown.as_slice(), undrawn.as_slice()) {
+            ([guide], [game]) => Some((guide.as_str(), *game)),
+            _ => None,
+        };
+
+        let mut resolved = Vec::new();
+        for (slug, rank) in &slugs {
+            // Nodes that share a name take the guide's points in turn.
+            let mut same: Vec<&SkillNode> = nodes
+                .iter()
+                .filter(|n| d4c_data::slugify(&n.name) == *slug)
+                .collect();
+            if same.is_empty()
+                && let Some((guide, game)) = renamed
+                && guide == slug
+            {
+                same.push(game);
+            }
+            let node = same
+                .iter()
+                .find(|n| !resolved.iter().any(|&(id, _)| id == n.node_id))
+                .or(same.first());
+            if let Some(n) = node {
+                resolved.push((n.node_id, (*rank).max(1)));
+            }
+        }
+        Some(war_plan(tree, &resolved, data))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_war_plans_by_guide_names() {
+        assert_eq!(war_plan_by_name("Pits"), Some("Warplans_Pit"));
+        assert_eq!(war_plan_by_name("the-pit"), Some("Warplans_Pit"));
+        assert_eq!(war_plan_by_name("Boss Lairs"), Some("Warplans_BossLair"));
+        assert_eq!(
+            war_plan_by_name("tree-of-whispers"),
+            Some("Warplans_Whispers")
+        );
+        assert_eq!(war_plan_by_name("Whispers"), Some("Warplans_Whispers"));
+        assert_eq!(
+            war_plan_by_name("War Plan Tactics"),
+            Some("Warplans_General")
+        );
+        assert_eq!(
+            war_plan_by_name("Tyrael's Boons"),
+            Some("Warplans_Seasonal_General")
+        );
+        assert_eq!(war_plan_by_name("Something Else"), None);
+    }
+
+    #[test]
+    fn reads_war_plan_points() {
+        let raw: RawProfile =
+            serde_json::from_str(r#"{"name":"Endgame","warPlans":[[562,562,749],[],[728]]}"#)
+                .unwrap();
+        assert_eq!(raw.war_plans, vec![vec![562, 562, 749], vec![], vec![728]]);
+    }
 
     #[test]
     fn parses_planner_urls() {

@@ -73,6 +73,11 @@
     };
     const merc = v.mercenary || {};
     const slugOf = (o) => (o && o.slug) || null;
+    // One entry per point: a node with 3 points comes up 3 times.
+    const warPlans = ((v.warPlan && v.warPlan.warplanTrees) || []).map((t) => ({
+      tree: (t.warplanTree && t.warplanTree.slug) || "",
+      nodes: (t.warplanNodes || []).map((n) => (n && n.slug) || "").filter(Boolean),
+    }));
     return {
       id: String(v.id),
       title: titles[v.id] || null,
@@ -80,6 +85,7 @@
       tree,
       bar,
       paragon,
+      war_plans: warPlans,
       mercenary: {
         main: slugOf(merc.primaryMercenary),
         reinforcement: slugOf(merc.reinforcementMercenary),

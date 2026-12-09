@@ -107,6 +107,8 @@ pub struct GameData {
     paragon_layouts: HashMap<String, ParagonBoardLayout>,
     mercenaries: HashMap<String, MercenaryInfo>,
     skill_rewards: HashMap<String, SkillReward>,
+    /// War Plan tree ids in the game's tab order (`Warplans_General` first).
+    war_plan_trees: Vec<String>,
     item_images: HashMap<String, u64>,
     /// Internal names of the affixes a charm or seal always has.
     talisman_explicits: HashMap<String, Vec<String>>,
@@ -378,6 +380,12 @@ impl GameData {
         self.skill_rewards.get(reward_id)
     }
 
+    /// War Plan tree ids in the game's tab order, the order planners list
+    /// their points in. Each one is also a skill tree.
+    pub fn war_plan_trees(&self) -> &[String] {
+        &self.war_plan_trees
+    }
+
     /// Every item id with an image, for planners that name items instead of
     /// giving their ids.
     pub fn item_ids(&self) -> impl Iterator<Item = &str> {
@@ -624,6 +632,13 @@ impl GameData {
                 );
             }
         }
+
+        self.war_plan_trees = root["warPlans"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|w| w["tree"].as_str().map(str::to_string))
+            .collect();
 
         if let Some(rewards) = root["skillTreeRewards"].as_object() {
             for (id, r) in rewards {
