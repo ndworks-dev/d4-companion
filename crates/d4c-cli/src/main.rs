@@ -53,6 +53,7 @@ enum Command {
 }
 
 fn main() -> Result<()> {
+    d4c_core::i18n::set(d4c_core::i18n::system());
     let cli = Cli::parse();
     match cli.command {
         Command::Import {
@@ -150,9 +151,9 @@ fn scan_image(
         scan::evaluate(item, profile)
     };
     println!("\n{} — {}", eval.item.name, eval.item.type_line);
-    println!("Veredito: {:?} — {}", eval.verdict, eval.summary);
+    println!("Verdict: {:?} — {}", eval.verdict, eval.summary);
     if let Some(c) = &eval.comparison {
-        println!("Comparação: {c}");
+        println!("Comparison: {c}");
     }
     for m in &eval.affixes {
         let mark = match (m.priority, m.ideal) {

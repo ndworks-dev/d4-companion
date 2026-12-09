@@ -76,7 +76,10 @@ pub fn fetch(url: &str) -> Result<(Vec<RawVariant>, usize)> {
 pub fn import(url: &str, data: &GameData) -> Result<(Build, usize)> {
     let (variants, default) = fetch(url)?;
     if variants.is_empty() {
-        bail!("nenhuma variante encontrada na build");
+        bail!(d4c_core::i18n::t(
+            "no variant found in the build",
+            "nenhuma variante encontrada na build"
+        ));
     }
     Ok((resolve(url, &variants, data), default))
 }

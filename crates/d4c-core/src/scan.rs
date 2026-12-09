@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::t;
 use crate::{BuildItem, Profile, Rarity, Slot};
 
 /// An item as read from its in-game tooltip.
@@ -574,7 +575,7 @@ pub fn evaluate(item: ScannedItem, profile: &Profile) -> Evaluation {
         }
         let mut eval = compare(item, b);
         eval.verdict = Verdict::Keep;
-        eval.summary = format!("Único da build ({})", b.slot.label());
+        eval.summary = crate::tr!("Build unique ({})", "Único da build ({})", b.slot.label());
         return eval;
     }
 
@@ -592,9 +593,13 @@ pub fn evaluate(item: ScannedItem, profile: &Profile) -> Evaluation {
     }
     best.unwrap_or_else(|| Evaluation {
         summary: if slots.is_empty() {
-            "Tipo de item não reconhecido".into()
+            t("Unrecognized item type", "Tipo de item não reconhecido").into()
         } else {
-            "A build não usa este slot".into()
+            t(
+                "The build does not use this slot",
+                "A build não usa este slot",
+            )
+            .into()
         },
         affixes: item
             .affixes
@@ -676,12 +681,20 @@ pub fn evaluate_leveling(
             _ if !same_slot.is_empty() => settle(
                 &mut eval,
                 Verdict::Maybe,
-                "equipado é outro tipo de arma: compare no jogo".into(),
+                t(
+                    "equipped is another weapon type: compare in game",
+                    "equipado é outro tipo de arma: compare no jogo",
+                )
+                .into(),
             ),
             _ => settle(
                 &mut eval,
                 Verdict::Maybe,
-                "item equipado não aparece na tela para comparar".into(),
+                t(
+                    "equipped item is not on screen to compare",
+                    "item equipado não aparece na tela para comparar",
+                )
+                .into(),
             ),
         }
         return eval;
@@ -701,7 +714,11 @@ pub fn evaluate_leveling(
         settle(
             &mut eval,
             Verdict::Maybe,
-            "não consegui ler o poder dos dois itens".into(),
+            t(
+                "could not read the power of both items",
+                "não consegui ler o poder dos dois itens",
+            )
+            .into(),
         );
         return eval;
     };
@@ -710,10 +727,13 @@ pub fn evaluate_leveling(
     let useful = |e: &Evaluation| e.affixes.iter().filter(|a| a.priority.is_some()).count();
     let (new_useful, old_useful) = (useful(&eval), useful(&old_eval));
     let loses_power = !current.powers.is_empty() && eval.item.powers.is_empty();
-    let mut comparison = format!("{power_text}, afixos úteis {old_useful} → {new_useful}");
+    let mut comparison = crate::tr!(
+        "{power_text}, useful affixes {old_useful} → {new_useful}",
+        "{power_text}, afixos úteis {old_useful} → {new_useful}"
+    );
 
     let verdict = if loses_power {
-        comparison.push_str(", perde o poder lendário");
+        comparison.push_str(t(", loses the legendary power", ", perde o poder lendário"));
         if power_change > -SIMILAR {
             Verdict::Maybe
         } else {
@@ -837,7 +857,8 @@ fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
     } else {
         Verdict::Discard
     };
-    let mut summary = format!(
+    let mut summary = crate::tr!(
+        "{ideal_hits}/{wanted} ideal affixes ({})",
         "{ideal_hits}/{wanted} afixos ideais ({})",
         build.slot.label()
     );
@@ -849,7 +870,7 @@ fn compare(item: ScannedItem, build: &BuildItem) -> Evaluation {
         summary.push_str(&format!(", {greater_hits} greater"));
     }
     if let Some(a) = &aspect_match {
-        summary.push_str(&format!(" + aspecto {a}"));
+        summary.push_str(&crate::tr!(" + aspect {a}", " + aspecto {a}"));
     }
 
     Evaluation {

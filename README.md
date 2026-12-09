@@ -15,6 +15,8 @@ resultado no estilo do próprio jogo.
 - **Guia no jogo (F7/F6):** um overlay com o paragon, as skills e os
   mercenários enquanto você joga.
 - **Atualiza por dentro do app.**
+- **Português e inglês:** segue o idioma do Windows (português do Brasil;
+  qualquer outro idioma abre em inglês) e pode ser trocado na barra lateral.
 
 O app só lê a tela (captura de imagem e OCR do Windows). Ele não toca na
 memória do jogo nem envia teclas.

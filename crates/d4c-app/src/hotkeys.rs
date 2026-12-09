@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use d4c_core::{i18n::t, tr};
 use eframe::egui;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -40,9 +41,9 @@ impl Action {
 
     pub fn label(self) -> &'static str {
         match self {
-            Action::Scan => "Ler item",
-            Action::Guide => "Mostrar/ocultar guia",
-            Action::GuideNext => "Próxima página do guia",
+            Action::Scan => t("Scan item", "Ler item"),
+            Action::Guide => t("Show/hide guide", "Mostrar/ocultar guia"),
+            Action::GuideNext => t("Next guide page", "Próxima página do guia"),
         }
     }
 }
@@ -75,9 +76,13 @@ impl Hotkeys {
         }
         let manager = GlobalHotKeyManager::new().ok();
         let mut hotkeys = Self {
-            error: manager
-                .is_none()
-                .then(|| "não foi possível criar o gerenciador de atalhos".into()),
+            error: manager.is_none().then(|| {
+                t(
+                    "could not create the hotkey manager",
+                    "não foi possível criar o gerenciador de atalhos",
+                )
+                .into()
+            }),
             manager,
             bindings: HashMap::new(),
             ids,
@@ -99,18 +104,21 @@ impl Hotkeys {
     pub fn set(&mut self, action: Action, spec: &str) -> Result<()> {
         let hotkey: HotKey = spec
             .parse()
-            .with_context(|| format!("atalho inválido: {spec}"))?;
+            .with_context(|| tr!("invalid hotkey: {spec}", "atalho inválido: {spec}"))?;
         if self
             .bindings
             .iter()
             .any(|(a, (h, _))| *a != action && h.id() == hotkey.id())
         {
-            anyhow::bail!("{spec} já está em uso por outra ação");
+            anyhow::bail!(tr!(
+                "{spec} is already used by another action",
+                "{spec} já está em uso por outra ação"
+            ));
         }
-        let manager = self
-            .manager
-            .as_ref()
-            .context("gerenciador de atalhos indisponível")?;
+        let manager = self.manager.as_ref().context(t(
+            "hotkey manager unavailable",
+            "gerenciador de atalhos indisponível",
+        ))?;
         if let Some((old, _)) = self.bindings.get(&action) {
             if old.id() == hotkey.id() {
                 return Ok(());
@@ -119,7 +127,10 @@ impl Hotkeys {
             self.ids.lock().unwrap().remove(&old.id());
         }
         manager.register(hotkey).with_context(|| {
-            format!("não foi possível registrar {spec} (outro programa pode estar usando)")
+            tr!(
+                "could not register {spec} (another program may be using it)",
+                "não foi possível registrar {spec} (outro programa pode estar usando)"
+            )
         })?;
         self.ids.lock().unwrap().insert(hotkey.id(), action);
         self.bindings.insert(action, (hotkey, spec.to_string()));

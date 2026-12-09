@@ -9,3 +9,4 @@ anyhow.workspace = true
 image.workspace = true
 xcap.workspace = true
 windows.workspace = true
+d4c-core.workspace = true

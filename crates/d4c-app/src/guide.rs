@@ -2,7 +2,7 @@
 //! skills, one per paragon board, then mercenaries. Toggled and paged with
 //! global hotkeys so it works while the game has focus.
 
-use d4c_core::{Profile, SkillNodeKind};
+use d4c_core::{Profile, SkillNodeKind, i18n::t, tr};
 use d4c_data::GameData;
 use eframe::egui::{self, Color32, RichText};
 
@@ -98,7 +98,7 @@ impl Guide {
         };
 
         let builder = egui::ViewportBuilder::default()
-            .with_title("D4 Companion — guia")
+            .with_title(t("D4 Companion — guide", "D4 Companion — guia"))
             .with_decorations(false)
             .with_always_on_top()
             .with_mouse_passthrough(true)
@@ -122,12 +122,13 @@ impl Guide {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("Guia")
+                                RichText::new(t("Guide", "Guia"))
                                     .strong()
                                     .color(Color32::from_rgb(230, 190, 70)),
                             );
                             ui.label(
-                                RichText::new(format!(
+                                RichText::new(tr!(
+                                    "{}/{page_count} · {next_key} next · {toggle_key} closes",
                                     "{}/{page_count} · {next_key} próxima · {toggle_key} fecha",
                                     index + 1
                                 ))
@@ -156,10 +157,11 @@ fn board_page(ui: &mut egui::Ui, index: usize, board: &d4c_core::ParagonBoard, d
     let glyph = board
         .glyph
         .as_ref()
-        .map(|g| format!("glifo {}", g.name))
-        .unwrap_or_else(|| "sem glifo".into());
+        .map(|g| tr!("glyph {}", "glifo {}", g.name))
+        .unwrap_or_else(|| t("no glyph", "sem glifo").into());
     ui.label(
-        RichText::new(format!(
+        RichText::new(tr!(
+            "rotation {}° · {} nodes · {glyph}",
             "rotação {}° · {} nós · {glyph}",
             board.rotation,
             board.nodes.len()
@@ -187,20 +189,24 @@ fn skills_page(
 ) {
     ui.label(RichText::new("Skills").size(17.0).strong());
     let bar: Vec<&str> = profile.skill_bar.iter().map(|n| n.name.as_str()).collect();
-    ui.label(format!("Barra: {}", bar.join(", ")));
+    ui.label(tr!("Bar: {}", "Barra: {}", bar.join(", ")));
     if !profile.enchantments.is_empty() {
         let ench: Vec<&str> = profile
             .enchantments
             .iter()
             .map(|n| n.name.as_str())
             .collect();
-        ui.label(format!("Encantamentos: {}", ench.join(", ")));
+        ui.label(tr!(
+            "Enchantments: {}",
+            "Encantamentos: {}",
+            ench.join(", ")
+        ));
     }
     let Some(step) = profile.skill_steps.get(step).or(profile.skill_steps.last()) else {
         return;
     };
     ui.add_space(6.0);
-    ui.label(RichText::new(format!("Etapa: {}", step.name)).color(DIM));
+    ui.label(RichText::new(tr!("Step: {}", "Etapa: {}", step.name)).color(DIM));
     let taken: Vec<_> = step.nodes.iter().filter(|n| n.rank > 0).collect();
     for skill in taken.iter().filter(|n| n.kind == SkillNodeKind::Skill) {
         let upgrades: Vec<&str> = taken
@@ -224,7 +230,7 @@ fn skills_page(
         .collect();
     if !passives.is_empty() {
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("Passivas: {}", passives.join(", "))).small());
+        ui.label(RichText::new(tr!("Passives: {}", "Passivas: {}", passives.join(", "))).small());
     }
     views::skill_tree_canvas(ui, class_tree, data, &views::taken_nodes(step));
 }

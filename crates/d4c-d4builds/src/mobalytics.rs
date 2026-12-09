@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use d4c_core::i18n::t;
 use d4c_core::*;
 use d4c_data::text::TextFile;
 use d4c_data::{GameData, slugify};
@@ -147,13 +148,18 @@ pub fn fetch(url: &str) -> Result<RawDoc> {
             .and_then(|r| r.value)
             .and_then(|v| v.as_str().map(str::to_string));
         if let Some(json) = value.filter(|j| j != "null") {
-            return serde_json::from_str(&json).context("lendo a build do Mobalytics");
+            return serde_json::from_str(&json).context(t(
+                "reading the Mobalytics build",
+                "lendo a build do Mobalytics",
+            ));
         }
         if started.elapsed() > LOAD_TIMEOUT {
-            bail!(
+            bail!(t(
+                "the Mobalytics page did not load the build (if a Cloudflare check showed up \
+                 in the browser window, click it and import again)",
                 "a página do Mobalytics não carregou a build (se apareceu uma verificação \
-                 do Cloudflare na janela do navegador, clique nela e importe de novo)"
-            );
+                 do Cloudflare na janela do navegador, clique nela e importe de novo)",
+            ));
         }
         std::thread::sleep(Duration::from_millis(700));
     }
@@ -164,7 +170,10 @@ pub fn fetch(url: &str) -> Result<RawDoc> {
 pub fn import(url: &str, data: &GameData) -> Result<(Build, usize)> {
     let doc = fetch(url.trim())?;
     if doc.variants.is_empty() {
-        bail!("nenhuma variante encontrada na build");
+        bail!(t(
+            "no variant found in the build",
+            "nenhuma variante encontrada na build"
+        ));
     }
     let default = doc
         .preview

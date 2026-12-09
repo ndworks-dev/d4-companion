@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use d4c_core::Profile;
 use d4c_core::scan::{self, Evaluation, ScannedItem, Verdict};
+use d4c_core::{i18n::t, tr};
 use d4c_data::GameData;
 use eframe::egui::{self, Color32};
 
@@ -55,7 +56,15 @@ impl Scanner {
         }
         match profile {
             Some(p) => self.start(ctx, p.clone()),
-            None => self.error = Some("Importe uma build antes de ler itens.".into()),
+            None => {
+                self.error = Some(
+                    t(
+                        "Import a build before scanning items.",
+                        "Importe uma build antes de ler itens.",
+                    )
+                    .into(),
+                )
+            }
         }
     }
 
@@ -149,7 +158,7 @@ impl Scanner {
         let y = (ty / ppp).min(screen_h - height - 8.0).max(0.0);
 
         let builder = egui::ViewportBuilder::default()
-            .with_title("D4 Companion â€” item")
+            .with_title("D4 Companion — item")
             .with_decorations(false)
             .with_always_on_top()
             .with_mouse_passthrough(true)
@@ -221,9 +230,10 @@ fn scan_screen(profile: &Profile, leveling: bool) -> Result<ScanResult> {
     let Some((tooltip, equipped)) =
         d4c_vision::read_tooltip_and_equipped(&ocr, &screen, rel_cursor)?
     else {
-        bail!(
+        bail!(t(
+            "No item tooltip on screen. Hover an item before pressing the hotkey.",
             "Nenhum tooltip de item na tela. Passe o mouse sobre um item antes de apertar o atalho."
-        );
+        ));
     };
     let item = ScannedItem::parse(&tooltip.lines);
     let evaluation = if leveling {
@@ -245,11 +255,11 @@ fn scan_screen(profile: &Profile, leveling: bool) -> Result<ScanResult> {
 
 pub fn verdict_style(v: Verdict) -> (&'static str, Color32) {
     match v {
-        Verdict::Keep => ("GUARDAR", Color32::from_rgb(90, 200, 90)),
-        Verdict::Maybe => ("TALVEZ", Color32::from_rgb(230, 190, 70)),
-        Verdict::Upgrade => ("EQUIPAR", Color32::from_rgb(80, 210, 200)),
-        Verdict::Equipped => ("EQUIPADO", Color32::from_rgb(150, 170, 200)),
-        Verdict::Discard => ("DESCARTAR", Color32::from_rgb(220, 80, 70)),
+        Verdict::Keep => (t("KEEP", "GUARDAR"), Color32::from_rgb(90, 200, 90)),
+        Verdict::Maybe => (t("MAYBE", "TALVEZ"), Color32::from_rgb(230, 190, 70)),
+        Verdict::Upgrade => (t("EQUIP", "EQUIPAR"), Color32::from_rgb(80, 210, 200)),
+        Verdict::Equipped => (t("EQUIPPED", "EQUIPADO"), Color32::from_rgb(150, 170, 200)),
+        Verdict::Discard => (t("DISCARD", "DESCARTAR"), Color32::from_rgb(220, 80, 70)),
     }
 }
 
@@ -262,7 +272,7 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>,
     tip.banner(ui, label, color);
     tip.frame(ui, |ui| {
         let name = if e.item.name.is_empty() {
-            "(sem nome)"
+            t("(no name)", "(sem nome)")
         } else {
             e.item.name.as_str()
         };
@@ -326,7 +336,7 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>,
 
         if !e.missing.is_empty() {
             tip.separator(ui);
-            tip.section(ui, "Faltam da build");
+            tip.section(ui, t("Missing from the build", "Faltam da build"));
             for missing in &e.missing {
                 tip.line(ui, Mark::Cross, Tone::Missing, missing, &[]);
             }
@@ -338,7 +348,7 @@ pub fn evaluation_tooltip(ui: &mut egui::Ui, e: &Evaluation, image: Option<u64>,
             footer.push((c.clone(), tooltip::BODY));
         }
         if let Some(b) = &e.build_item {
-            footer.push((format!("comparado com {b}"), tooltip::DIM));
+            footer.push((tr!("compared with {b}", "comparado com {b}"), tooltip::DIM));
         }
         tip.footer(ui, &footer);
     });

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use d4c_core::i18n::t;
 use headless_chrome::{Browser, LaunchOptions, Tab};
 use serde::de::DeserializeOwned;
 
@@ -45,7 +46,10 @@ pub struct Page {
 /// false shows a normal browser window, for sites that only serve pages to one.
 pub fn launch(url: &str, headless: bool, site: &str) -> Result<(Browser, std::sync::Arc<Tab>)> {
     let path = browser_path().with_context(|| {
-        format!("Microsoft Edge ou Google Chrome é necessário para importar do {site}")
+        d4c_core::tr!(
+            "Microsoft Edge or Google Chrome is required to import from {site}",
+            "Microsoft Edge ou Google Chrome é necessário para importar do {site}"
+        )
     })?;
     let browser = Browser::new(
         LaunchOptions::default_builder()
@@ -55,7 +59,7 @@ pub fn launch(url: &str, headless: bool, site: &str) -> Result<(Browser, std::sy
             .idle_browser_timeout(Duration::from_secs(180))
             .build()?,
     )
-    .context("abrindo o navegador")?;
+    .context(t("opening the browser", "abrindo o navegador"))?;
     let tab = browser.new_tab()?;
     tab.set_default_timeout(Duration::from_secs(45));
     tab.navigate_to(url)?.wait_until_navigated()?;
@@ -65,8 +69,10 @@ pub fn launch(url: &str, headless: bool, site: &str) -> Result<(Browser, std::sy
 impl Page {
     pub fn open(url: &str) -> Result<Self> {
         let (browser, tab) = launch(url, true, "d4builds")?;
-        tab.wait_for_element(".builder__stats__list")
-            .context("a página não parece ser uma build do d4builds")?;
+        tab.wait_for_element(".builder__stats__list").context(t(
+            "the page does not look like a d4builds build",
+            "a página não parece ser uma build do d4builds",
+        ))?;
         Ok(Self {
             _browser: browser,
             tab,
@@ -91,15 +97,18 @@ impl Page {
         for link in links {
             if link.get_inner_text()?.trim().eq_ignore_ascii_case(label) {
                 link.click()?;
-                self.tab
-                    .wait_for_element(ready)
-                    .with_context(|| format!("a aba {label} não carregou"))?;
+                self.tab.wait_for_element(ready).with_context(|| {
+                    d4c_core::tr!("the {label} tab did not load", "a aba {label} não carregou")
+                })?;
                 // Let the tab finish rendering (lists fill in over a few frames).
                 std::thread::sleep(Duration::from_millis(700));
                 return Ok(());
             }
         }
-        bail!("aba {label} não encontrada")
+        bail!(d4c_core::tr!(
+            "{label} tab not found",
+            "aba {label} não encontrada"
+        ))
     }
 
     /// Variant names and the one shown when the page opened.
@@ -131,7 +140,7 @@ impl Page {
             .find_elements(".build-variant-dropdown .dropdown__option")?;
         options
             .get(index)
-            .context("variante não encontrada")?
+            .context(t("variant not found", "variante não encontrada"))?
             .click()?;
         std::thread::sleep(TAB_SETTLE);
         Ok(())

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use d4c_core::{BuildItem, Profile, Rarity, SkillNodeKind, Slot, humanize_id};
+use d4c_core::{BuildItem, Profile, Rarity, SkillNodeKind, Slot, humanize_id, i18n::t, tr};
 use d4c_data::GameData;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke,
@@ -215,7 +215,7 @@ fn item_titles(item: &BuildItem) -> Vec<(String, Color32)> {
                 let name = a
                     .name
                     .clone()
-                    .unwrap_or_else(|| format!("aspecto {}", a.id));
+                    .unwrap_or_else(|| tr!("aspect {}", "aspecto {}", a.id));
                 let color = if i == 0 {
                     theme::LEGENDARY
                 } else {
@@ -427,7 +427,7 @@ fn equipment(
         ui.add_space(12.0);
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(theme::eyebrow("Talismã"));
+            ui.label(theme::eyebrow(t("Talisman", "Talismã")));
             ui.add_space(4.0);
             ui.columns(2, |cols| {
                 for (i, item) in talismans.iter().enumerate() {
@@ -443,8 +443,12 @@ fn equipment(
     ui.add_space(8.0);
     hint_text(
         ui,
-        "Afixos em ordem de prioridade do planner: os 4 primeiros são os ideais, os demais \
-         (apagados) são alternativas. ◆ = greater affix, ⚒ = tempering.",
+        t(
+            "Affixes in the planner's priority order: the first 4 are the ideal ones, the \
+             others (dimmed) are alternatives. ◆ = greater affix, ⚒ = tempering.",
+            "Afixos em ordem de prioridade do planner: os 4 primeiros são os ideais, os demais \
+             (apagados) são alternativas. ◆ = greater affix, ⚒ = tempering.",
+        ),
     );
 }
 
@@ -489,12 +493,12 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
         };
         for (i, a) in item.affixes.iter().enumerate() {
             if i == ideal {
-                tip.section(ui, "Alternativas");
+                tip.section(ui, t("Alternatives", "Alternativas"));
             }
             let text = a
                 .text
                 .clone()
-                .unwrap_or_else(|| format!("? afixo {}", a.id));
+                .unwrap_or_else(|| tr!("? affix {}", "? afixo {}", a.id));
             let mark = if a.greater {
                 Mark::Greater
             } else {
@@ -509,7 +513,7 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
                 let text = t
                     .text
                     .clone()
-                    .unwrap_or_else(|| format!("? afixo {}", t.id));
+                    .unwrap_or_else(|| tr!("? affix {}", "? afixo {}", t.id));
                 tip.line(ui, Mark::Tempered, Tone::Normal, &text, &[]);
             }
         }
@@ -517,7 +521,7 @@ fn item_details(ui: &mut egui::Ui, item: &BuildItem, data: &GameData) {
             let name = asp
                 .name
                 .clone()
-                .unwrap_or_else(|| format!("? aspecto {}", asp.id));
+                .unwrap_or_else(|| tr!("? aspect {}", "? aspecto {}", asp.id));
             let text = match &asp.description {
                 Some(desc) => format!("{name}: {desc}"),
                 None => name,
@@ -579,7 +583,13 @@ pub fn skills(
     state: &mut ViewState,
 ) {
     if profile.skill_steps.is_empty() {
-        hint_text(ui, "Este perfil não tem árvore de skills.");
+        hint_text(
+            ui,
+            t(
+                "This profile has no skill tree.",
+                "Este perfil não tem árvore de skills.",
+            ),
+        );
         return;
     }
     state.skill_step = state.skill_step.min(profile.skill_steps.len() - 1);
@@ -614,7 +624,7 @@ pub fn skills(
                 }
                 ui.add_space(8.0);
             }
-            ui.label(theme::eyebrow("Barra de skills"));
+            ui.label(theme::eyebrow(t("Skill bar", "Barra de skills")));
             icon_row(ui, &profile.skill_bar, data, 44.0);
             if !profile.enchantments.is_empty() {
                 ui.add_space(6.0);
@@ -626,7 +636,7 @@ pub fn skills(
             let step = &profile.skill_steps[state.skill_step];
             let taken: Vec<_> = step.nodes.iter().filter(|n| n.rank > 0).collect();
             let total: u32 = taken.iter().map(|n| n.rank).sum();
-            ui.label(theme::eyebrow(format!("{total} pontos")));
+            ui.label(theme::eyebrow(tr!("{total} points", "{total} pontos")));
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for skill in taken.iter().filter(|n| n.kind == SkillNodeKind::Skill) {
                     node_row(
@@ -653,7 +663,7 @@ pub fn skills(
                     .collect();
                 if !passives.is_empty() {
                     ui.add_space(6.0);
-                    ui.label(theme::eyebrow("Passivas"));
+                    ui.label(theme::eyebrow(t("Passives", "Passivas")));
                     for p in passives {
                         node_row(ui, p, data, 22.0, RichText::new(&p.name).color(TEXT2));
                     }
@@ -749,7 +759,10 @@ fn tree_canvas(
     look: TreeLook,
 ) {
     let Some(nodes) = data.skill_tree(tree) else {
-        hint_text(ui, "Layout da árvore indisponível.");
+        hint_text(
+            ui,
+            t("Tree layout unavailable.", "Layout da árvore indisponível."),
+        );
         return;
     };
     let edges = data.skill_tree_edges(tree);
@@ -895,7 +908,7 @@ fn tree_canvas(
         if pointer.is_some_and(|p| p.distance(pos) <= half + 3.0) {
             hovered = Some(match points {
                 Some((name, rank)) => format!("{name} — {rank}/{max}"),
-                None => format!("{} (não usado)", humanize_id(reward_id)),
+                None => tr!("{} (unused)", "{} (não usado)", humanize_id(reward_id)),
             });
         }
     }
@@ -1024,7 +1037,10 @@ fn camera_hint(painter: &egui::Painter, rect: Rect, sense: Sense) -> bool {
     painter.text(
         rect.right_bottom() - vec2(12.0, 10.0),
         Align2::RIGHT_BOTTOM,
-        "roda: zoom · arrastar: mover · duplo clique: enquadrar",
+        t(
+            "wheel: zoom · drag: move · double click: fit",
+            "roda: zoom · arrastar: mover · duplo clique: enquadrar",
+        ),
         FontId::proportional(11.0),
         MUTED,
     );
@@ -1035,7 +1051,13 @@ fn camera_hint(painter: &egui::Painter, rect: Rect, sense: Sense) -> bool {
 
 pub fn paragon(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut ViewState) {
     if profile.paragon_steps.is_empty() {
-        hint_text(ui, "Este perfil não tem paragon.");
+        hint_text(
+            ui,
+            t(
+                "This profile has no paragon.",
+                "Este perfil não tem paragon.",
+            ),
+        );
         return;
     }
     let last = profile.paragon_steps.len() - 1;
@@ -1067,7 +1089,7 @@ pub fn paragon(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mu
             }
             let step = &profile.paragon_steps[selected];
             let total: usize = step.boards.iter().map(|b| b.nodes.len()).sum();
-            ui.label(theme::eyebrow(format!("{total} nós")));
+            ui.label(theme::eyebrow(tr!("{total} nodes", "{total} nós")));
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (i, b) in step.boards.iter().enumerate() {
                     theme::card()
@@ -1075,15 +1097,18 @@ pub fn paragon(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mu
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(theme::strong(format!("{}. {}", i + 1, b.name)).color(TEXT));
-                            ui.label(theme::muted(format!(
+                            ui.label(theme::muted(tr!(
+                                "{} nodes · rotation {}°",
                                 "{} nós · rotação {}°",
                                 b.nodes.len(),
                                 b.rotation
                             )));
                             if let Some(g) = &b.glyph {
                                 let text = match g.level {
-                                    0 => format!("Glifo {}", g.name),
-                                    l => format!("Glifo {} · nível {l}", g.name),
+                                    0 => tr!("Glyph {}", "Glifo {}", g.name),
+                                    l => {
+                                        tr!("Glyph {} · level {l}", "Glifo {} · nível {l}", g.name)
+                                    }
                                 };
                                 ui.label(RichText::new(text).color(GREATER));
                             }
@@ -1170,7 +1195,13 @@ fn paragon_boards_canvas(
         r.union(Rect::from_min_size(place(i, b), Vec2::splat(BOARD)))
     });
     if !content.is_positive() {
-        hint_text(ui, "Layout do tabuleiro indisponível.");
+        hint_text(
+            ui,
+            t(
+                "Board layout unavailable.",
+                "Layout do tabuleiro indisponível.",
+            ),
+        );
         return;
     }
     let sense = if camera.is_some() {
@@ -1250,7 +1281,11 @@ fn paragon_boards_canvas(
                 let name = names
                     .get(id.as_str())
                     .map_or_else(|| humanize_id(id), |n| n.to_string());
-                let status = if is_taken { "pegar" } else { "não usado" };
+                let status = if is_taken {
+                    t("take", "pegar")
+                } else {
+                    t("unused", "não usado")
+                };
                 hovered = Some(format!("{name} ({status})"));
             }
         }
@@ -1327,17 +1362,26 @@ pub fn mercenaries(
     state: Option<&mut ViewState>,
 ) {
     let Some(m) = &profile.mercenary else {
-        hint_text(ui, "Este perfil não define mercenários.");
+        hint_text(
+            ui,
+            t(
+                "This profile sets no mercenaries.",
+                "Este perfil não define mercenários.",
+            ),
+        );
         return;
     };
     ui.horizontal(|ui| {
-        mercenary_card(ui, "Contratado", &m.main.name);
+        mercenary_card(ui, t("Hired", "Contratado"), &m.main.name);
         if let Some(r) = &m.reinforcement {
-            mercenary_card(ui, "Reforço", &r.name);
+            mercenary_card(ui, t("Reinforcement", "Reforço"), &r.name);
             if let Some(skill) = &m.reinforcement_skill {
                 ui.vertical(|ui| {
                     ui.add_space(22.0);
-                    ui.label(theme::eyebrow("Habilidade do reforço"));
+                    ui.label(theme::eyebrow(t(
+                        "Reinforcement skill",
+                        "Habilidade do reforço",
+                    )));
                     ui.horizontal(|ui| {
                         icon_row(ui, std::slice::from_ref(skill), data, 40.0);
                         ui.label(theme::strong(&skill.name).color(TEXT));
@@ -1370,7 +1414,13 @@ pub fn mercenaries(
 
 pub fn war_plans(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &mut ViewState) {
     if profile.war_plans.is_empty() {
-        hint_text(ui, "Este perfil não define War Plans.");
+        hint_text(
+            ui,
+            t(
+                "This profile sets no War Plans.",
+                "Este perfil não define War Plans.",
+            ),
+        );
         return;
     }
     state.war_plan = state.war_plan.min(profile.war_plans.len() - 1);
@@ -1404,7 +1454,7 @@ pub fn war_plans(ui: &mut egui::Ui, profile: &Profile, data: &GameData, state: &
             }
             ui.add_space(10.0);
             let plan = &profile.war_plans[state.war_plan];
-            ui.label(theme::eyebrow("Ordem dos pontos"));
+            ui.label(theme::eyebrow(t("Point order", "Ordem dos pontos")));
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for node in &plan.nodes {
                     node_row(ui, node, data, 24.0, RichText::new(&node.name).color(TEXT2));

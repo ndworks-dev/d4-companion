@@ -37,8 +37,12 @@ pub fn resolve_input(input: &str, client: &reqwest::blocking::Client) -> Result<
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.text())
             .with_context(|| format!("fetching build guide {input}"))?;
-        return parse_planner_url(&html)
-            .with_context(|| format!("no planner link found in {input}"));
+        return parse_planner_url(&html).with_context(|| {
+            d4c_core::tr!(
+                "no planner link found in {input}",
+                "nenhum link de planner encontrado em {input}"
+            )
+        });
     }
     if !input.is_empty() && input.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Ok(PlannerRef {
@@ -46,7 +50,10 @@ pub fn resolve_input(input: &str, client: &reqwest::blocking::Client) -> Result<
             profile: None,
         });
     }
-    bail!("not a Maxroll planner or build guide link: {input}")
+    bail!(d4c_core::tr!(
+        "not a Maxroll, d4builds or Mobalytics build link: {input}",
+        "não é um link de build do Maxroll, do d4builds ou do Mobalytics: {input}"
+    ))
 }
 
 /// Finds the first `d4/planner/<id>[#n]` occurrence in `text`.

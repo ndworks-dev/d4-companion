@@ -1119,6 +1119,7 @@ name = "d4c-vision"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "d4c-core",
  "image",
  "windows",
  "xcap",

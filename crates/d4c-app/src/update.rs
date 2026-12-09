@@ -17,6 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use d4c_core::{i18n::t, tr};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -82,14 +83,22 @@ pub fn latest_release() -> Result<Release, String> {
         &client,
         &format!("https://api.github.com/repos/{REPO}/releases/latest"),
     )?;
-    let v: Value =
-        serde_json::from_slice(&body).map_err(|e| format!("Resposta inesperada do GitHub: {e}"))?;
-    let tag = v["tag_name"]
-        .as_str()
-        .ok_or("A última versão não tem tag")?;
+    let v: Value = serde_json::from_slice(&body).map_err(|e| {
+        tr!(
+            "Unexpected response from GitHub: {e}",
+            "Resposta inesperada do GitHub: {e}"
+        )
+    })?;
+    let tag = v["tag_name"].as_str().ok_or(t(
+        "The latest release has no tag",
+        "A última versão não tem tag",
+    ))?;
     let version = tag.trim_start_matches('v').to_string();
     if parse_version(&version).is_none() {
-        return Err(format!("A última versão tem uma tag inesperada: {tag}"));
+        return Err(tr!(
+            "The latest release has an unexpected tag: {tag}",
+            "A última versão tem uma tag inesperada: {tag}"
+        ));
     }
     let assets = v["assets"]
         .as_array()
@@ -105,10 +114,16 @@ pub fn latest_release() -> Result<Release, String> {
         })
     };
     let (zip_name, zip_url) =
-        asset(&|n| n.starts_with(PACKAGE_PREFIX) && n.ends_with("-windows-x64.zip"))
-            .ok_or_else(|| format!("{tag} não tem pacote para Windows"))?;
-    let (_, sums_url) =
-        asset(&|n| n == "SHA256SUMS.txt").ok_or_else(|| format!("{tag} não tem checksums"))?;
+        asset(&|n| n.starts_with(PACKAGE_PREFIX) && n.ends_with("-windows-x64.zip")).ok_or_else(
+            || {
+                tr!(
+                    "{tag} has no Windows package",
+                    "{tag} não tem pacote para Windows"
+                )
+            },
+        )?;
+    let (_, sums_url) = asset(&|n| n == "SHA256SUMS.txt")
+        .ok_or_else(|| tr!("{tag} has no checksums", "{tag} não tem checksums"))?;
     let page = v["html_url"].as_str().unwrap_or_default().to_string();
     Ok(Release {
         version,
@@ -162,10 +177,16 @@ pub fn install(release: &Release) -> Result<PathBuf, String> {
     let client = client()?;
     let package = get(&client, &release.zip_url)?;
     let sums = String::from_utf8_lossy(&get(&client, &release.sums_url)?).into_owned();
-    let expected =
-        expected_sum(&sums, &release.zip_name).ok_or("Os checksums não listam o pacote")?;
+    let expected = expected_sum(&sums, &release.zip_name).ok_or(t(
+        "The checksums do not list the package",
+        "Os checksums não listam o pacote",
+    ))?;
     if hex(&Sha256::digest(&package)) != expected {
-        return Err("O pacote baixado não confere com o checksum".into());
+        return Err(t(
+            "The downloaded package does not match the checksum",
+            "O pacote baixado não confere com o checksum",
+        )
+        .into());
     }
     let zip = dir.join(&release.zip_name);
     fs::write(&zip, &package).map_err(|e| format!("{}: {e}", zip.display()))?;
@@ -187,13 +208,21 @@ pub fn install(release: &Release) -> Result<PathBuf, String> {
     }
     let new = files.join(EXE_NAME);
     if !new.exists() {
-        return Err(format!("O pacote não tem {EXE_NAME}"));
+        return Err(tr!(
+            "The package has no {EXE_NAME}",
+            "O pacote não tem {EXE_NAME}"
+        ));
     }
 
     let old = old_exe(&exe);
     let _ = fs::remove_file(&old);
-    let replace_err =
-        |e: std::io::Error| format!("Não foi possível substituir {}: {e}", exe.display());
+    let replace_err = |e: std::io::Error| {
+        tr!(
+            "Could not replace {}: {e}",
+            "Não foi possível substituir {}: {e}",
+            exe.display()
+        )
+    };
     fs::rename(&exe, &old).map_err(replace_err)?;
     if let Err(e) = fs::copy(&new, &exe) {
         let _ = fs::rename(&old, &exe);

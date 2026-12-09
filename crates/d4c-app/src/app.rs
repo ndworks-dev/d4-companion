@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use d4c_core::Build;
+use d4c_core::i18n::{self, Lang, t};
+use d4c_core::tr;
 use d4c_data::GameData;
 use eframe::egui;
 
@@ -11,6 +13,7 @@ use crate::{guide, scanner, theme, update, views};
 const KEY_LAST_INPUT: &str = "last_input";
 const KEY_LAST_PROFILE: &str = "last_profile";
 const KEY_LEVELING: &str = "leveling_mode";
+const KEY_LANGUAGE: &str = "language";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -140,6 +143,12 @@ impl CompanionApp {
             .or_else(|| storage.and_then(|s| eframe::get_value::<String>(s, KEY_LAST_INPUT)))
             .unwrap_or_default();
         let restore_profile = storage.and_then(|s| eframe::get_value(s, KEY_LAST_PROFILE));
+        // The saved choice, else the system language (before any text is made).
+        let lang = storage
+            .and_then(|s| eframe::get_value::<String>(s, KEY_LANGUAGE))
+            .and_then(|code| Lang::from_code(&code))
+            .unwrap_or_else(i18n::system);
+        i18n::set(lang);
         let mut app = Self {
             input,
             data: None,
@@ -222,12 +231,12 @@ impl CompanionApp {
         });
         ui.add_space(18.0);
         for (tab, icon, label) in [
-            (Tab::Items, "⚔", "Itens"),
+            (Tab::Items, "⚔", t("Items", "Itens")),
             (Tab::Skills, "⚡", "Skills"),
             (Tab::Paragon, "▦", "Paragon"),
-            (Tab::Mercenaries, "👤", "Mercenários"),
+            (Tab::Mercenaries, "👤", t("Mercenaries", "Mercenários")),
             (Tab::WarPlans, "🗺", "War Plans"),
-            (Tab::Scan, "🔍", "Leitura de itens"),
+            (Tab::Scan, "🔍", t("Item scan", "Leitura de itens")),
         ] {
             if theme::nav_item(ui, icon, label, self.tab == tab).clicked() {
                 self.tab = tab;
@@ -238,6 +247,8 @@ impl CompanionApp {
             ui.add_space(14.0);
             // Bottom-up: the last line first.
             self.update_status(ui);
+            ui.add_space(10.0);
+            language_picker(ui);
             ui.add_space(14.0);
             for action in Action::ALL.iter().rev() {
                 ui.horizontal(|ui| {
@@ -253,7 +264,7 @@ impl CompanionApp {
             }
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
-                ui.label(theme::eyebrow("Atalhos"));
+                ui.label(theme::eyebrow(t("Hotkeys", "Atalhos")));
             });
         });
     }
@@ -268,13 +279,13 @@ impl CompanionApp {
             ui.label(theme::muted(format!("v{}", update::CURRENT)).size(12.0));
             if u.installing.is_some() {
                 ui.spinner();
-                ui.label(theme::muted("Atualizando…").size(12.0));
+                ui.label(theme::muted(t("Updating…", "Atualizando…")).size(12.0));
             } else if u.checking.is_some() {
                 ui.spinner();
             } else if u.newer().is_none() {
                 let check = ui.add(
                     egui::Label::new(
-                        theme::muted("verificar atualizações")
+                        theme::muted(t("check for updates", "verificar atualizações"))
                             .size(12.0)
                             .underline(),
                     )
@@ -299,31 +310,52 @@ impl CompanionApp {
         } else if u.manual && u.checking.is_none() && u.latest.is_some() && u.newer().is_none() {
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
-                ui.label(theme::muted("Você está na versão mais recente.").size(11.0));
+                ui.label(
+                    theme::muted(t(
+                        "You are on the latest version.",
+                        "Você está na versão mais recente.",
+                    ))
+                    .size(11.0),
+                );
             });
         }
         if let Some(release) = u.newer().cloned()
             && u.installing.is_none()
         {
             ui.add_space(4.0);
+            // Bottom-up: the link first, so it sits under the button.
+            if !release.page.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.hyperlink_to(
+                        theme::muted(t("release notes", "novidades")).size(12.0),
+                        &release.page,
+                    );
+                });
+                ui.add_space(2.0);
+            }
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
                 let button = egui::Button::new(
-                    egui::RichText::new(format!("Atualizar para v{}", release.version))
-                        .strong()
-                        .color(theme::BG),
+                    egui::RichText::new(tr!(
+                        "Update to v{}",
+                        "Atualizar para v{}",
+                        release.version
+                    ))
+                    .strong()
+                    .color(theme::BG),
                 )
                 .fill(theme::ACCENT)
                 .corner_radius(8.0);
                 if ui
                     .add(button)
-                    .on_hover_text("Baixa a nova versão, confere o checksum e reinicia o app.")
+                    .on_hover_text(t(
+                        "Downloads the new version, verifies the checksum and restarts the app.",
+                        "Baixa a nova versão, confere o checksum e reinicia o app.",
+                    ))
                     .clicked()
                 {
                     u.install(&ctx);
-                }
-                if !release.page.is_empty() {
-                    ui.hyperlink_to(theme::muted("novidades").size(12.0), &release.page);
                 }
             });
         }
@@ -334,7 +366,10 @@ impl CompanionApp {
         ui.horizontal(|ui| {
             let button_width = 110.0;
             let field = egui::TextEdit::singleline(&mut self.input)
-                .hint_text("Link do Maxroll (planner ou guia), do d4builds ou do Mobalytics")
+                .hint_text(t(
+                    "Maxroll (planner or guide), d4builds or Mobalytics link",
+                    "Link do Maxroll (planner ou guia), do d4builds ou do Mobalytics",
+                ))
                 .margin(egui::Margin::symmetric(10, 8))
                 .desired_width(ui.available_width() - button_width - 12.0);
             let response = ui.add(field);
@@ -342,7 +377,8 @@ impl CompanionApp {
             let clicked = ui
                 .add_enabled(
                     !busy,
-                    theme::primary_button("Importar").min_size(egui::vec2(button_width, 36.0)),
+                    theme::primary_button(t("Import", "Importar"))
+                        .min_size(egui::vec2(button_width, 36.0)),
                 )
                 .clicked();
             if (clicked || submitted) && !busy && !self.input.trim().is_empty() {
@@ -354,12 +390,19 @@ impl CompanionApp {
                 ui.spinner();
                 ui.label(theme::muted(
                     if d4c_d4builds::is_d4builds_url(&self.input) {
-                        "abrindo o d4builds (leva cerca de 1 minuto)…"
+                        t(
+                            "opening d4builds (takes about a minute)…",
+                            "abrindo o d4builds (leva cerca de 1 minuto)…",
+                        )
                     } else if d4c_d4builds::mobalytics::is_mobalytics_url(&self.input) {
-                        "abrindo o Mobalytics numa janela do navegador (se aparecer uma \
-                         verificação do Cloudflare, clique nela)…"
+                        t(
+                            "opening Mobalytics in a browser window (if a Cloudflare check \
+                             shows up, click it)…",
+                            "abrindo o Mobalytics numa janela do navegador (se aparecer uma \
+                             verificação do Cloudflare, clique nela)…",
+                        )
                     } else {
-                        "carregando…"
+                        t("loading…", "carregando…")
                     },
                 ));
             });
@@ -380,7 +423,7 @@ impl CompanionApp {
                 };
                 theme::page_header(ui, &format!("{} · {site}", build.class), &build.name);
                 ui.hyperlink_to(
-                    egui::RichText::new(format!("abrir no {site} ↗")).size(12.0),
+                    egui::RichText::new(tr!("open on {site} ↗", "abrir no {site} ↗")).size(12.0),
                     &build.source.url,
                 );
             });
@@ -392,14 +435,17 @@ impl CompanionApp {
     }
 
     fn hotkey_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Atalhos globais").strong());
+        ui.label(egui::RichText::new(t("Global hotkeys", "Atalhos globais")).strong());
         for action in Action::ALL {
             ui.horizontal(|ui| {
                 ui.label(format!("{}:", action.label()));
                 if self.rebinding == Some(action) {
                     ui.label(
-                        egui::RichText::new("pressione a nova tecla… (Esc cancela)")
-                            .color(egui::Color32::YELLOW),
+                        egui::RichText::new(t(
+                            "press the new key… (Esc cancels)",
+                            "pressione a nova tecla… (Esc cancela)",
+                        ))
+                        .color(egui::Color32::YELLOW),
                     );
                     let pressed = ui.input(|i| {
                         i.events.iter().find_map(|e| match e {
@@ -422,7 +468,8 @@ impl CompanionApp {
                                     .set(action, &spec)
                                     .err()
                                     .map(|e| format!("{e:#}")),
-                                None => Some(format!(
+                                None => Some(tr!(
+                                    "the {} key cannot be used as a hotkey",
                                     "a tecla {} não pode ser usada como atalho",
                                     key.name()
                                 )),
@@ -432,11 +479,11 @@ impl CompanionApp {
                     }
                 } else {
                     ui.monospace(self.hotkeys.spec(action));
-                    if ui.small_button("alterar").clicked() {
+                    if ui.small_button(t("change", "alterar")).clicked() {
                         self.rebinding = Some(action);
                     }
                     if self.hotkeys.spec(action) != action.default_spec()
-                        && ui.small_button("padrão").clicked()
+                        && ui.small_button(t("default", "padrão")).clicked()
                     {
                         self.hotkeys.error = self
                             .hotkeys
@@ -455,28 +502,37 @@ impl CompanionApp {
     fn scan_tab(&mut self, ui: &mut egui::Ui) {
         self.hotkey_settings(ui);
         ui.separator();
-        ui.label(format!(
+        ui.label(tr!(
+            "In game, hover an item and press {}. The result shows next to the tooltip for a \
+             few seconds and is kept here.",
             "No jogo, passe o mouse sobre um item e aperte {}. O resultado aparece ao lado do \
              tooltip por alguns segundos e fica guardado aqui.",
             self.hotkeys.spec(Action::Scan)
         ));
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(t(
+                "Use borderless fullscreen and turn on \"Advanced Tooltip Information\" in the \
+                 game options to see the value ranges.",
                 "Use o modo de tela cheia sem bordas (borderless) e ative \"Advanced Tooltip \
                  Information\" nas opções do jogo para ver as faixas de valores.",
-            )
+            ))
             .small()
             .color(egui::Color32::GRAY),
         );
-        ui.checkbox(&mut self.scanner.leveling, "Modo leveling")
-            .on_hover_text(
-                "Compara o item com o que está equipado (DPS ou Item Power e afixos úteis) em vez \
+        ui.checkbox(
+            &mut self.scanner.leveling,
+            t("Leveling mode", "Modo leveling"),
+        )
+        .on_hover_text(t(
+            "Compares the item with what is equipped (DPS or Item Power and useful affixes) \
+                 instead of requiring the build's ideal affixes. Turn it off in the endgame.",
+            "Compara o item com o que está equipado (DPS ou Item Power e afixos úteis) em vez \
                  de exigir os afixos ideais da build. Desligue no endgame.",
-            );
+        ));
         if self.scanner.is_running() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("lendo o item…");
+                ui.label(t("reading the item…", "lendo o item…"));
             });
         }
         if let Some(err) = &self.scanner.error {
@@ -484,9 +540,13 @@ impl CompanionApp {
         }
         if let Some((r, _)) = &self.scanner.last {
             ui.label(
-                egui::RichText::new(format!("última leitura em {:.1}s", r.elapsed.as_secs_f32()))
-                    .small()
-                    .color(egui::Color32::GRAY),
+                egui::RichText::new(tr!(
+                    "last scan took {:.1}s",
+                    "última leitura em {:.1}s",
+                    r.elapsed.as_secs_f32()
+                ))
+                .small()
+                .color(egui::Color32::GRAY),
             );
         }
         ui.separator();
@@ -578,7 +638,11 @@ impl eframe::App for CompanionApp {
                 self.import_bar(ui);
                 ui.add_space(14.0);
                 if self.tab == Tab::Scan {
-                    theme::page_header(ui, "Leitura de itens", "Comparar com a build");
+                    theme::page_header(
+                        ui,
+                        t("Item scan", "Leitura de itens"),
+                        t("Compare with the build", "Comparar com a build"),
+                    );
                     ui.add_space(10.0);
                     self.scan_tab(ui);
                     return;
@@ -587,10 +651,11 @@ impl eframe::App for CompanionApp {
                 ui.add_space(14.0);
                 let (Some(build), Some(data)) = (&self.build, &self.data) else {
                     ui.centered_and_justified(|ui| {
-                        ui.label(theme::muted(
+                        ui.label(theme::muted(t(
+                            "Paste a Maxroll, d4builds or Mobalytics build link and click Import.",
                             "Cole o link de uma build do Maxroll, do d4builds ou do Mobalytics e clique em \
                              Importar.",
-                        ));
+                        )));
                     });
                     return;
                 };
@@ -602,8 +667,12 @@ impl eframe::App for CompanionApp {
                         if build.source.provider == "mobalytics" {
                             theme::notice(
                                 ui,
-                                "Os guias do Mobalytics não informam os valores dos afixos, \
-                                 só quais afixos usar. Por isso aparecem apenas os nomes.",
+                                t(
+                                    "Mobalytics guides do not give affix values, only which \
+                                     affixes to use, so only the names are shown.",
+                                    "Os guias do Mobalytics não informam os valores dos afixos, \
+                                     só quais afixos usar. Por isso aparecem apenas os nomes.",
+                                ),
                             );
                             ui.add_space(10.0);
                         }
@@ -623,6 +692,7 @@ impl eframe::App for CompanionApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, KEY_LAST_INPUT, &self.input);
         eframe::set_value(storage, KEY_LEVELING, &self.scanner.leveling);
+        eframe::set_value(storage, KEY_LANGUAGE, &i18n::current().code().to_string());
         if let Some(p) = self
             .build
             .as_ref()
@@ -638,6 +708,26 @@ impl eframe::App for CompanionApp {
             );
         }
     }
+}
+
+/// Interface language, saved with the other settings.
+fn language_picker(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        ui.label(theme::muted(t("Language", "Idioma")).size(12.0));
+        let mut lang = i18n::current();
+        egui::ComboBox::from_id_salt("language")
+            .width(120.0)
+            .selected_text(lang.name())
+            .show_ui(ui, |ui| {
+                for option in Lang::ALL {
+                    ui.selectable_value(&mut lang, option, option.name());
+                }
+            });
+        if lang != i18n::current() {
+            i18n::set(lang);
+        }
+    });
 }
 
 /// Debug builds accept `D4C_TAB=skills|paragon|mercenaries` to open on a tab

@@ -1,5 +1,6 @@
 //! Domain model for a resolved build, independent of where it was imported from.
 
+pub mod i18n;
 pub mod scan;
 
 use serde::{Deserialize, Serialize};

@@ -92,8 +92,10 @@ impl Ocr {
     /// English OCR engine (the game client is in English).
     pub fn new() -> Result<Self> {
         let lang = Language::CreateLanguage(&HSTRING::from("en-US"))?;
-        let engine = OcrEngine::TryCreateFromLanguage(&lang)
-            .context("the en-US OCR language is not installed in Windows")?;
+        let engine = OcrEngine::TryCreateFromLanguage(&lang).context(d4c_core::i18n::t(
+            "the English (en-US) OCR language is not installed in Windows",
+            "o idioma de OCR inglês (en-US) não está instalado no Windows",
+        ))?;
         Ok(Self { engine })
     }
 
