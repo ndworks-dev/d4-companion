@@ -38,6 +38,14 @@ pub struct CompanionApp {
     profile: usize,
     tab: Tab,
     loading: Option<Receiver<anyhow::Result<Imported>>>,
+    /// Stops the import in progress.
+    cancel: Option<d4c_d4builds::Cancel>,
+    /// The link being imported.
+    importing: String,
+    /// The link imported again at the next start: the build on screen, or
+    /// the one still loading. Not the text field, so a link that never
+    /// finishes importing is not retried at every start.
+    saved_input: String,
     error: Option<String>,
     /// Profile name to restore after the first import of a session.
     restore_profile: Option<String>,
@@ -150,12 +158,15 @@ impl CompanionApp {
             .unwrap_or_else(i18n::system);
         i18n::set(lang);
         let mut app = Self {
+            saved_input: input.clone(),
             input,
             data: None,
             build: None,
             profile: 0,
             tab: initial_tab(),
             loading: None,
+            cancel: None,
+            importing: String::new(),
             error: None,
             restore_profile,
             views: views::ViewState::default(),
@@ -179,10 +190,14 @@ impl CompanionApp {
     }
 
     fn start_import(&mut self, ctx: &egui::Context) {
+        self.cancel_import();
         let input = self.input.trim().to_string();
+        self.importing = input.clone();
         let cached = self.data.clone();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
+        let cancel = d4c_d4builds::Cancel::default();
+        self.cancel = Some(cancel.clone());
         std::thread::spawn(move || {
             let result = (|| {
                 let data = match cached {
@@ -190,7 +205,8 @@ impl CompanionApp {
                     None => Arc::new(GameData::load(&d4c_data::default_cache_dir(), false)?),
                 };
                 let client = d4c_data::http_client()?;
-                let (build, default_profile) = d4c_d4builds::import_link(&input, &data, &client)?;
+                let (build, default_profile) =
+                    d4c_d4builds::import_link(&input, &data, &client, &cancel)?;
                 Ok(Imported {
                     data,
                     build,
@@ -204,12 +220,25 @@ impl CompanionApp {
         self.error = None;
     }
 
+    /// Stops the import in progress, closing the browser it opened, and
+    /// forgets its link unless a build is on screen.
+    fn cancel_import(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        if self.loading.take().is_some() && self.build.is_none() {
+            self.saved_input.clear();
+        }
+    }
+
     fn poll_import(&mut self) {
         let Some(rx) = &self.loading else { return };
         let Ok(result) = rx.try_recv() else { return };
         self.loading = None;
+        self.cancel = None;
         match result {
             Ok(imported) => {
+                self.saved_input = std::mem::take(&mut self.importing);
                 let restored = self
                     .restore_profile
                     .take()
@@ -219,7 +248,13 @@ impl CompanionApp {
                 self.build = Some(imported.build);
                 self.views = views::ViewState::default();
             }
-            Err(err) => self.error = Some(format!("{err:#}")),
+            Err(err) => {
+                // Not retried at the next start: only the build on screen is.
+                if self.build.is_none() {
+                    self.saved_input.clear();
+                }
+                self.error = Some(format!("{err:#}"));
+            }
         }
     }
 
@@ -365,15 +400,26 @@ impl CompanionApp {
         let busy = self.loading.is_some();
         ui.horizontal(|ui| {
             let button_width = 110.0;
+            let clear_width = 80.0;
             let field = egui::TextEdit::singleline(&mut self.input)
                 .hint_text(t(
                     "Maxroll (planner or guide), d4builds or Mobalytics link",
                     "Link do Maxroll (planner ou guia), do d4builds ou do Mobalytics",
                 ))
                 .margin(egui::Margin::symmetric(10, 8))
-                .desired_width(ui.available_width() - button_width - 12.0);
+                .desired_width(ui.available_width() - button_width - clear_width - 24.0);
             let response = ui.add(field);
             let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let clear = ui
+                .add_enabled(
+                    busy || !self.input.is_empty() || self.error.is_some(),
+                    egui::Button::new(t("Clear", "Limpar")).min_size(egui::vec2(clear_width, 36.0)),
+                )
+                .on_hover_text(t(
+                    "Clears the link and stops the import in progress",
+                    "Limpa o link e interrompe a importação em andamento",
+                ))
+                .clicked();
             let clicked = ui
                 .add_enabled(
                     !busy,
@@ -381,20 +427,24 @@ impl CompanionApp {
                         .min_size(egui::vec2(button_width, 36.0)),
                 )
                 .clicked();
-            if (clicked || submitted) && !busy && !self.input.trim().is_empty() {
+            if clear {
+                self.cancel_import();
+                self.input.clear();
+                self.error = None;
+            } else if (clicked || submitted) && !busy && !self.input.trim().is_empty() {
                 self.start_import(ui.ctx());
             }
         });
-        if busy {
+        if self.loading.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(theme::muted(
-                    if d4c_d4builds::is_d4builds_url(&self.input) {
+                    if d4c_d4builds::is_d4builds_url(&self.importing) {
                         t(
                             "opening d4builds (takes about a minute)…",
                             "abrindo o d4builds (leva cerca de 1 minuto)…",
                         )
-                    } else if d4c_d4builds::mobalytics::is_mobalytics_url(&self.input) {
+                    } else if d4c_d4builds::mobalytics::is_mobalytics_url(&self.importing) {
                         t(
                             "opening Mobalytics in a browser window (if a Cloudflare check \
                              shows up, click it)…",
@@ -405,6 +455,9 @@ impl CompanionApp {
                         t("loading…", "carregando…")
                     },
                 ));
+                if ui.link(t("Cancel", "Cancelar")).clicked() {
+                    self.cancel_import();
+                }
             });
         }
         if let Some(err) = &self.error {
@@ -689,8 +742,26 @@ impl eframe::App for CompanionApp {
             });
     }
 
+    fn on_exit(&mut self) {
+        // Let the import thread see the cancel and close its browser, which
+        // would otherwise stay open after the app.
+        if let Some(rx) = self.loading.take() {
+            if let Some(cancel) = self.cancel.take() {
+                cancel.cancel();
+            }
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+        }
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, KEY_LAST_INPUT, &self.input);
+        // A link still loading with nothing on screen is not kept: closing the
+        // app is how a stuck import gets dropped.
+        let last_input = if self.loading.is_some() && self.build.is_none() {
+            ""
+        } else {
+            &self.saved_input
+        };
+        eframe::set_value(storage, KEY_LAST_INPUT, &last_input);
         eframe::set_value(storage, KEY_LEVELING, &self.scanner.leveling);
         eframe::set_value(storage, KEY_LANGUAGE, &i18n::current().code().to_string());
         if let Some(p) = self

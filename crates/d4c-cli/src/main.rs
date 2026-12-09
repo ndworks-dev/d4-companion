@@ -64,7 +64,8 @@ fn main() -> Result<()> {
         } => {
             let client = d4c_data::http_client()?;
             let data = GameData::load(&d4c_data::default_cache_dir(), cli.refresh_data)?;
-            let (build, default_profile) = d4c_d4builds::import_link(&input, &data, &client)?;
+            let (build, default_profile) =
+                d4c_d4builds::import_link(&input, &data, &client, &Default::default())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&build)?);
                 return Ok(());
@@ -85,7 +86,8 @@ fn main() -> Result<()> {
         } => {
             let client = d4c_data::http_client()?;
             let data = GameData::load(&d4c_data::default_cache_dir(), cli.refresh_data)?;
-            let (build, default_profile) = d4c_d4builds::import_link(&build, &data, &client)?;
+            let (build, default_profile) =
+                d4c_d4builds::import_link(&build, &data, &client, &Default::default())?;
             let index = match profile {
                 Some(p) => pick_profile(&build, &p)?,
                 None => default_profile,

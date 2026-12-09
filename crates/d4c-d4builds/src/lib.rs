@@ -7,6 +7,8 @@ pub mod mobalytics;
 pub mod raw;
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
 use d4c_core::*;
@@ -19,6 +21,25 @@ use d4c_maxroll::{
 
 use raw::*;
 
+/// Stops an import running in another thread: the browser it opened closes at
+/// the next step that checks it.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Fails once the import was canceled.
+    pub fn check(&self) -> Result<()> {
+        if self.0.load(Ordering::Relaxed) {
+            bail!(d4c_core::i18n::t("import canceled", "importação cancelada"));
+        }
+        Ok(())
+    }
+}
+
 pub fn is_d4builds_url(input: &str) -> bool {
     input.contains("d4builds.gg/builds/")
 }
@@ -29,13 +50,15 @@ pub fn import_link(
     input: &str,
     data: &GameData,
     client: &reqwest::blocking::Client,
+    cancel: &Cancel,
 ) -> Result<(Build, usize)> {
     if is_d4builds_url(input) {
-        import(input.trim(), data)
+        import(input.trim(), data, cancel)
     } else if mobalytics::is_mobalytics_url(input) {
-        mobalytics::import(input, data)
+        mobalytics::import(input, data, cancel)
     } else {
         let planner = d4c_maxroll::resolve_input(input, client)?;
+        cancel.check()?;
         d4c_maxroll::import(&planner, data, client)
     }
 }
@@ -49,8 +72,8 @@ pub fn variant_from_url(url: &str) -> Option<usize> {
 
 /// Opens the page and reads every build variant. Also returns the variant
 /// the link points to (`?var=N`, or the one the page opens on).
-pub fn fetch(url: &str) -> Result<(Vec<RawVariant>, usize)> {
-    let page = browser::Page::open(url)?;
+pub fn fetch(url: &str, cancel: &Cancel) -> Result<(Vec<RawVariant>, usize)> {
+    let page = browser::Page::open(url, cancel)?;
     let (names, current) = page.variants()?;
     if names.len() <= 1 {
         let name = names
@@ -73,8 +96,8 @@ pub fn fetch(url: &str) -> Result<(Vec<RawVariant>, usize)> {
 }
 
 /// Imports a d4builds link. Returns the build and the variant the link points to.
-pub fn import(url: &str, data: &GameData) -> Result<(Build, usize)> {
-    let (variants, default) = fetch(url)?;
+pub fn import(url: &str, data: &GameData, cancel: &Cancel) -> Result<(Build, usize)> {
+    let (variants, default) = fetch(url, cancel)?;
     if variants.is_empty() {
         bail!(d4c_core::i18n::t(
             "no variant found in the build",

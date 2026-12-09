@@ -21,6 +21,8 @@ use d4c_maxroll::{
 };
 use serde::Deserialize;
 
+use crate::Cancel;
+
 const EXTRACT_JS: &str = include_str!("mobalytics.js");
 /// How long to wait for the build data, including any Cloudflare check the
 /// person may have to click in the window.
@@ -137,10 +139,13 @@ pub struct RawMercenary {
 // ---- fetching ---------------------------------------------------------------
 
 /// Opens the page in a browser window and reads the build it embeds.
-pub fn fetch(url: &str) -> Result<RawDoc> {
-    let (_browser, tab) = crate::browser::launch(url, false, "Mobalytics")?;
+pub fn fetch(url: &str, cancel: &Cancel) -> Result<RawDoc> {
+    let (browser, tab) = crate::browser::launch(url, false, "Mobalytics", cancel)?;
     let started = Instant::now();
     loop {
+        cancel.check()?;
+        // Ads on the page can open tabs of their own: close them.
+        crate::browser::close_other_tabs(&browser, &tab);
         // The page may still be loading, or showing Cloudflare's check.
         let value = tab
             .evaluate(EXTRACT_JS, false)
@@ -167,8 +172,8 @@ pub fn fetch(url: &str) -> Result<RawDoc> {
 
 /// Imports a Mobalytics build link. Returns the build and the variant the
 /// guide shows first.
-pub fn import(url: &str, data: &GameData) -> Result<(Build, usize)> {
-    let doc = fetch(url.trim())?;
+pub fn import(url: &str, data: &GameData, cancel: &Cancel) -> Result<(Build, usize)> {
+    let doc = fetch(url.trim(), cancel)?;
     if doc.variants.is_empty() {
         bail!(t(
             "no variant found in the build",

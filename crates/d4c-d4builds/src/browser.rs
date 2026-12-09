@@ -2,13 +2,17 @@
 //! extracts each tab with `extract.js`. Only reads the public page, like a
 //! visitor would; no account or API access.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use d4c_core::i18n::t;
+use headless_chrome::protocol::cdp;
 use headless_chrome::{Browser, LaunchOptions, Tab};
 use serde::de::DeserializeOwned;
+
+use crate::Cancel;
 
 use crate::raw::{
     RawGear, RawMercenaries, RawParagon, RawSkillNode, RawVariant, RawVariantList, RawWarPlan,
@@ -40,46 +44,103 @@ fn browser_path() -> Option<PathBuf> {
 pub struct Page {
     _browser: Browser,
     tab: std::sync::Arc<Tab>,
+    cancel: Cancel,
 }
 
-/// Starts the local Edge or Chrome and opens `url` in a new tab. `headless`
-/// false shows a normal browser window, for sites that only serve pages to one.
-pub fn launch(url: &str, headless: bool, site: &str) -> Result<(Browser, std::sync::Arc<Tab>)> {
+/// Keeps pages from opening windows by script (ads do).
+const NO_POPUPS_JS: &str = "window.open = function () { return null; };";
+/// Longest wait for an element the page should render.
+const ELEMENT_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Starts the local Edge or Chrome and starts loading `url` in its window,
+/// without waiting for the page. `headless` false shows a normal browser
+/// window, for sites that only serve pages to one.
+pub fn launch(
+    url: &str,
+    headless: bool,
+    site: &str,
+    cancel: &Cancel,
+) -> Result<(Browser, std::sync::Arc<Tab>)> {
     let path = browser_path().with_context(|| {
         d4c_core::tr!(
             "Microsoft Edge or Google Chrome is required to import from {site}",
             "Microsoft Edge ou Google Chrome é necessário para importar do {site}"
         )
     })?;
+    cancel.check()?;
     let browser = Browser::new(
         LaunchOptions::default_builder()
             .path(Some(path))
             .headless(headless)
             .window_size(Some(if headless { (1600, 1000) } else { (1100, 800) }))
             .idle_browser_timeout(Duration::from_secs(180))
+            // headless_chrome turns the popup blocker off by default, which
+            // lets ads on the page open tabs and windows.
+            .ignore_default_args(vec![OsStr::new("--disable-popup-blocking")])
             .build()?,
     )
     .context(t("opening the browser", "abrindo o navegador"))?;
-    let tab = browser.new_tab()?;
-    tab.set_default_timeout(Duration::from_secs(45));
-    tab.navigate_to(url)?.wait_until_navigated()?;
+    cancel.check()?;
+    // The window's own first tab, so no blank tab is left beside the page.
+    #[allow(deprecated)]
+    let tab = browser.wait_for_initial_tab()?;
+    tab.set_default_timeout(ELEMENT_TIMEOUT);
+    tab.call_method(cdp::Page::AddScriptToEvaluateOnNewDocument {
+        source: NO_POPUPS_JS.to_string(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })?;
+    tab.navigate_to(url)?;
     Ok((browser, tab))
 }
 
+/// Closes every tab of `browser` but `keep`.
+pub fn close_other_tabs(browser: &Browser, keep: &Tab) {
+    let others: Vec<_> = match browser.get_tabs().lock() {
+        Ok(tabs) => tabs
+            .iter()
+            .filter(|t| t.get_target_id() != keep.get_target_id())
+            .cloned()
+            .collect(),
+        Err(_) => return,
+    };
+    for tab in others {
+        let _ = tab.close(false);
+    }
+}
+
+/// Waits for an element to show up, stopping early if the import is canceled.
+fn wait_for(tab: &Tab, selector: &str, cancel: &Cancel) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        cancel.check()?;
+        if tab.find_element(selector).is_ok() {
+            return Ok(());
+        }
+        if started.elapsed() > ELEMENT_TIMEOUT {
+            bail!("{selector} not found");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 impl Page {
-    pub fn open(url: &str) -> Result<Self> {
-        let (browser, tab) = launch(url, true, "d4builds")?;
-        tab.wait_for_element(".builder__stats__list").context(t(
+    pub fn open(url: &str, cancel: &Cancel) -> Result<Self> {
+        let (browser, tab) = launch(url, true, "d4builds", cancel)?;
+        wait_for(&tab, ".builder__stats__list", cancel).context(t(
             "the page does not look like a d4builds build",
             "a página não parece ser uma build do d4builds",
         ))?;
         Ok(Self {
             _browser: browser,
             tab,
+            cancel: cancel.clone(),
         })
     }
 
     fn extract<T: DeserializeOwned>(&self, what: &str) -> Result<T> {
+        self.cancel.check()?;
         let script = EXTRACT_JS.replace("\"TAB\"", &format!("\"{what}\""));
         let value = self
             .tab
@@ -97,7 +158,7 @@ impl Page {
         for link in links {
             if link.get_inner_text()?.trim().eq_ignore_ascii_case(label) {
                 link.click()?;
-                self.tab.wait_for_element(ready).with_context(|| {
+                wait_for(&self.tab, ready, &self.cancel).with_context(|| {
                     d4c_core::tr!("the {label} tab did not load", "a aba {label} não carregou")
                 })?;
                 // Let the tab finish rendering (lists fill in over a few frames).
@@ -133,6 +194,7 @@ impl Page {
     }
 
     pub fn select_variant(&self, index: usize) -> Result<()> {
+        self.cancel.check()?;
         self.tab.find_element(VARIANT_BUTTON)?.click()?;
         std::thread::sleep(Duration::from_millis(500));
         let options = self
